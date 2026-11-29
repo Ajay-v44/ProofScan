@@ -30,7 +30,7 @@ const config: NextConfig = {
       source: "/:section(workspace|admin|reports|seller|capture|accept|advisor|handoffs|sign-in|sign-up|forgot-password|reset-password|profile|account)/:path*",
       headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
     }, {
-      source: "/verify/:id",
+      source: "/:section(verify|summary)/:id",
       headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
     }];
   },

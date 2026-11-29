@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
-async function createVerification(buyer: Page, label: string, claims = true) {
+async function createVerification(buyer: Page, label: string, claims = true, inventoryReference?: string) {
   await buyer.goto("/workspace");
   await buyer.getByRole("link", { name: "Create an account" }).click();
   await buyer.getByLabel("Email").fill("e2e-" + randomUUID() + "@example.test");
@@ -12,16 +12,70 @@ async function createVerification(buyer: Page, label: string, claims = true) {
   await buyer.getByRole("button", { name: "Create account", exact: true }).click();
   await buyer.getByRole("button", { name: "New verification", exact: true }).click();
   await buyer.getByLabel("Device name").fill(label);
+  if (inventoryReference) {
+    await buyer.getByLabel("Request type").selectOption("sale");
+    await buyer.getByLabel("Inventory reference").fill(inventoryReference);
+  }
   if (claims) {
     await buyer.getByLabel("Memory (GiB)").fill("16");
     await buyer.getByLabel("Largest drive (GB)").fill("1000");
     await buyer.getByLabel("Minimum battery health (%)").fill("85");
   }
-  await buyer.getByRole("button", { name: "Create seller link" }).click();
+  await buyer.getByRole("button", { name: inventoryReference ? "Create inspection link" : "Create seller link" }).click();
   const input = buyer.getByLabel("Private seller link");
   await expect(input).toBeVisible();
   return input.inputValue();
 }
+
+test("a merchant can publish and withdraw a seller-authorized check summary", async ({ page: buyer, browser }) => {
+  const name = "Private refurbishment label";
+  const inventory = "SKU-" + randomUUID();
+  const link = await createVerification(buyer, name, false, inventory);
+  const { context, seller } = await openSeller(browser, link);
+  const viewer = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const verification = new URL(link).pathname.split("/").at(-1);
+    const path = "/api/v1/guest/" + verification;
+    const ticketRequest = await seller.request.post(path + "/scan", { data: { platform: "windows" } });
+    expect(ticketRequest.ok()).toBeTruthy();
+    const ticket = await ticketRequest.json();
+    for (const [angle, shade] of [["front", "#494949"], ["back", "#6a6a6a"]]) {
+      const photo = await exteriorPhoto(seller, angle, shade);
+      const upload = await seller.request.post(path + "/photos?angle=" + angle, {
+        data: photo.buffer,
+        headers: { "Content-Type": "image/jpeg", "X-Scan-Challenge": ticket.challenge },
+      });
+      expect(upload.ok()).toBeTruthy();
+    }
+    const submission = await seller.request.post(path + "/submit", { data: {
+      scan_id: ticket.scan_id, challenge: ticket.challenge, platform: "windows",
+      hardware: { manufacturer: "Private manufacturer", memory_gib: 16 },
+    } });
+    expect(submission.ok()).toBeTruthy();
+    await seller.reload();
+    await seller.getByRole("checkbox", { name: /allow the requester to publish/i }).check();
+    await seller.getByRole("button", { name: "Share signed report" }).click();
+    await expect(seller.getByRole("heading", { name: "Report shared" })).toBeVisible();
+    await expectSignedReport(buyer);
+    await buyer.getByRole("button", { name: "Publish summary" }).click();
+    const published = buyer.getByRole("link", { name: "Open public summary" });
+    await expect(published).toBeVisible();
+    const page = await viewer.newPage();
+    const href = (await published.getAttribute("href"))!;
+    await page.goto(new URL(href, buyer.url()).href);
+    await expect(page.getByText("Report signature verified")).toBeVisible();
+    await expect(page.getByText("Windows", { exact: true })).toBeVisible();
+    await expect(page.getByText(name, { exact: true })).toHaveCount(0);
+    await expect(page.getByText(inventory, { exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await buyer.getByRole("button", { name: "Unpublish summary" }).click();
+    await expect(published).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByText("This public summary is unavailable.")).toBeVisible();
+  } finally {
+    await Promise.all([context.close(), viewer.close()]);
+  }
+});
 
 async function openSeller(browser: Browser, link: string) {
   const context = await browser.newContext();

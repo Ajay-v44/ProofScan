@@ -1,7 +1,7 @@
 "use client";
 
-import { api, type SignedReport, type VerificationResult } from "@proofscan/api-client";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { api, type BuyerOutcome, type PublicCheckSummary, type SignedReport, type VerificationResult } from "@proofscan/api-client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldCheck, ShieldX } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -66,8 +66,80 @@ export function BuyerReport({ id }: { id: string }) {
         {recheck.data && <label>Private pickup link<input readOnly value={recheck.data.guest_url} onFocus={event => event.currentTarget.select()} /></label>}
         <ErrorNote error={recheck.error} />
       </section>}
+      <ReportFollowUp id={id} report={report.data} />
     </aside></div>}
   </WorkspaceFrame>;
+}
+
+function ReportFollowUp({ id, report }: { id: string; report: SignedReport }) {
+  const client = useQueryClient();
+  const root = "/verifications/" + id;
+  const refreshReport = () => client.invalidateQueries({ queryKey: ["report", id] });
+  const outcome = useMutation({
+    mutationFn: (value: BuyerOutcome | null) => api<void>(root + "/outcome", { outcome: value }),
+    onSuccess: refreshReport,
+  });
+  const publish = useMutation({
+    mutationFn: (value: boolean) => api<void>(root + "/public-summary", { published: value }),
+    onSuccess: async () => {
+      await Promise.all([
+        refreshReport(),
+        client.invalidateQueries({ queryKey: ["public-summary", report.payload.report_id] }),
+      ]);
+    },
+  });
+  return <>
+    {report.outcome_available && <section className="panel form">
+      <h2>Purchase outcome</h2>
+      <label>What did you decide?<select value={report.buyer_outcome ?? ""}
+        disabled={outcome.isPending} onChange={event => outcome.mutate((event.target.value || null) as BuyerOutcome | null)}>
+        <option value="">Prefer to leave blank</option>
+        <option value="bought">Bought it</option><option value="passed">Passed on it</option><option value="deciding">Still deciding</option>
+      </select></label>
+      {outcome.isSuccess && <p role="status">Outcome saved.</p>}
+      <ErrorNote error={outcome.error} />
+    </section>}
+    {report.summary_allowed && (report.valid || report.summary_published) && <section className="panel form">
+      <h2>Public check summary</h2>
+      <p>Anyone with the link can see the scan date, platform, and check counts. The seller gave permission for this summary.</p>
+      {report.summary_published && <Link className="quiet-link" href={"/summary/" + report.payload.report_id}>Open public summary</Link>}
+      <Button variant="outline" disabled={publish.isPending} onClick={() => publish.mutate(!report.summary_published)}>
+        {report.summary_published ? "Unpublish summary" : "Publish summary"}
+      </Button>
+      <ErrorNote error={publish.error} />
+    </section>}
+  </>;
+}
+
+const platformNames = { windows: "Windows", macos: "macOS", android: "Android", ios: "iOS", simulator: "Simulator" };
+
+export function PublicSummary({ id }: { id: string }) {
+  const summary = useQuery({
+    queryKey: ["public-summary", id], queryFn: () => api<PublicCheckSummary>("/reports/" + id + "/summary"),
+    staleTime: 0, gcTime: 0,
+  });
+  const result = summary.isSuccess && !summary.isFetching ? summary.data : undefined;
+  const checks = result?.checks;
+  return <PublicShell><section className="panel form">
+    <h1>Public check summary</h1>
+    {summary.isFetching && <p role="status">Checking report validity…</p>}
+    <ErrorNote error={summary.error} />
+    {result && !result.valid && <p className="notice warning">This report can no longer be verified.</p>}
+    {result?.valid && checks && <>
+      <p className="notice good">Report signature verified</p>
+      <dl className="technical">
+        <dt>Captured</dt><dd><time dateTime={checks.captured_at}>{new Date(checks.captured_at).toLocaleString()}</time></dd>
+        <dt>Platform</dt><dd>{platformNames[checks.platform]}</dd>
+        <dt>Claims matched</dt><dd>{checks.matched_claims}</dd>
+        <dt>Claims differing</dt><dd>{checks.differing_claims}</dd>
+        <dt>Claims unavailable</dt><dd>{checks.unavailable_claims}</dd>
+        <dt>Seller-observed functional checks</dt><dd>{checks.functional_checks} ({checks.functional_issues} with issues)</dd>
+        <dt>Exterior views at capture</dt><dd>{checks.exterior_views}</dd>
+      </dl>
+      <p>Device readings came from the collector. Check the device in person to confirm its identity and current condition.</p>
+    </>}
+    {result && <Link className="quiet-link" href={"/verify/" + id}>Open public signature check</Link>}
+  </section></PublicShell>;
 }
 
 export function VerifyReport({ id }: { id?: string }) {

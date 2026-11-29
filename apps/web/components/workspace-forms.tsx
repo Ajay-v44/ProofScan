@@ -1,6 +1,6 @@
 "use client";
 
-import { api, type Claims, type Verification } from "@proofscan/api-client";
+import { api, merchantPurposeLabels, type Claims, type MerchantPurpose, type Verification } from "@proofscan/api-client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy } from "lucide-react";
 import { useState, type FormEvent } from "react";
@@ -8,6 +8,14 @@ import { ErrorNote } from "./shared";
 import { Button, buttonVariants } from "./ui/button";
 
 type Created = Verification & { guest_url: string };
+type RequestDetails = { label: string; claims: Claims };
+type MerchantDetails = RequestDetails & { purpose: MerchantPurpose; inventory_ref: string };
+
+const inspectionGuidance: Record<MerchantPurpose, string> = {
+  intake: "Record the device as received. Use the expected specification if you have one.",
+  sale: "Use the specifications you plan to advertise, then check the signed report before publishing your listing.",
+  return: "Inspect the returned unit and note anything that needs follow-up. Use a handoff for a signed before-and-after comparison.",
+};
 
 function optionalNumber(form: FormData, name: string) {
   const value = form.get(name);
@@ -19,6 +27,7 @@ export function NewVerification({ onClose, onComplete, listingAssistance }: { on
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [listing, setListing] = useState("");
+  const [purpose, setPurpose] = useState<MerchantPurpose | "buyer">("buyer");
   const [specs, setSpecs] = useState({ memory: "", storage: "", battery: "" });
   const suggest = useMutation({
     mutationFn: () => api<Claims>("/claims/suggest", { listing }),
@@ -29,21 +38,24 @@ export function NewVerification({ onClose, onComplete, listingAssistance }: { on
     })),
   });
   const create = useMutation({
-    mutationFn: (data: { label: FormDataEntryValue | null; claims: Claims }) => api<Created>("/verifications", data),
+    mutationFn: (data: RequestDetails | MerchantDetails) =>
+      api<Created>("purpose" in data ? "/verifications/merchant" : "/verifications", data),
     onSuccess: () => client.invalidateQueries({ queryKey: ["verifications"] }),
   });
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    create.mutate({ label: form.get("label"), claims: {
+    const details = { label: String(form.get("label")), claims: {
       memory_gib: optionalNumber(form, "memory"), storage_gb: optionalNumber(form, "storage"),
       battery_percent: optionalNumber(form, "battery"),
-    } });
+    } };
+    create.mutate(purpose === "buyer" ? details : { ...details, purpose, inventory_ref: String(form.get("inventory_ref")) });
   }
   if (create.data) return <div className="dialog-form">
     <div className="verification-success" role="status">
       <div className="icon-tile mint"><Check size={22} aria-hidden /></div>
-      <div><h2>Your seller link is ready</h2><p>Send this link directly to the seller. It expires in 48 hours.</p></div>
+      <div><h2>{create.data.merchant_purpose ? "Your inspection link is ready" : "Your seller link is ready"}</h2>
+        <p>{create.data.merchant_purpose ? "Open the link on the device being inspected or send it directly to the person collecting evidence." : "Send this link directly to the seller."} It expires in 48 hours.</p></div>
     </div>
     <label>Private seller link<input readOnly value={create.data.guest_url} onFocus={event => event.currentTarget.select()} /></label>
     <div className="actions">
@@ -58,9 +70,17 @@ export function NewVerification({ onClose, onComplete, listingAssistance }: { on
   </div>;
   return <form className="dialog-form" onSubmit={submit}>
     <label>Device name<input data-dialog-autofocus name="label" placeholder="e.g. ThinkPad T14 Gen 3" maxLength={120} required /></label>
-    <fieldset className="verification-fields"><legend>Seller’s advertised specs</legend>
-    <p>Leave fields blank if the listing doesn’t include them. These values will be compared with the seller’s scan.</p>
-    {listingAssistance && <details><summary>Suggest claims from listing text</summary>
+    <label>Request type<select value={purpose} onChange={event => setPurpose(event.target.value as MerchantPurpose | "buyer")}>
+      <option value="buyer">Buyer verification</option>
+      {Object.entries(merchantPurposeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select></label>
+    {purpose !== "buyer" && <><p>{inspectionGuidance[purpose]}</p>
+      <label>Inventory reference<input name="inventory_ref" placeholder="e.g. LAP-1042" maxLength={60} required /></label>
+      <p>Use your internal asset tag or SKU. The reference stays in your workspace.</p>
+    </>}
+    <fieldset className="verification-fields"><legend>{purpose === "buyer" ? "Seller’s advertised specs" : "Expected device specs"}</legend>
+    <p>Enter the values you want compared with the scan. Unspecified values are optional.</p>
+    {listingAssistance && purpose === "buyer" && <details><summary>Suggest claims from listing text</summary>
       <div className="form"><label>Listing text<textarea value={listing} onChange={event => setListing(event.target.value)} maxLength={2400} rows={4} /></label>
         <p>ProofScan sends this text to Moonshot when you request suggestions. Remove contact details first and check the suggested specs.</p>
         <Button variant="outline" disabled={listing.trim().length < 8 || suggest.isPending} onClick={() => suggest.mutate()}>Suggest claims</Button>
@@ -73,7 +93,7 @@ export function NewVerification({ onClose, onComplete, listingAssistance }: { on
     </div>
     </fieldset>
     <ErrorNote error={create.error} />
-    <div className="actions"><Button type="submit" disabled={create.isPending}>Create seller link</Button><Button variant="quiet" onClick={onClose}>Cancel</Button></div>
+    <div className="actions"><Button type="submit" disabled={create.isPending}>{purpose === "buyer" ? "Create seller link" : "Create inspection link"}</Button><Button variant="quiet" onClick={onClose}>Cancel</Button></div>
   </form>;
 }
 

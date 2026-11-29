@@ -18,12 +18,20 @@ class Asset(Created, Base):
 
 class Handoff(Created, Base):
     __tablename__ = "handoffs"
-    __table_args__ = (Index("ix_handoff_owner_created", "owner_id", "created_at", "id"),)
+    __table_args__ = (
+        Index("ix_handoff_owner_created", "owner_id", "created_at", "id"),
+        Index("ix_handoffs_created_at", "created_at"),
+        Index("ix_handoffs_asset_id", "asset_id"),
+        Index("uq_handoffs_open_asset", "asset_id", unique=True, postgresql_where=text("status <> 'CLOSED'")),
+    )
 
     owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
-    asset_id: Mapped[UUID] = mapped_column(ForeignKey("assets.id"), unique=True)
+    asset_id: Mapped[UUID] = mapped_column(ForeignKey("assets.id"))
     mode: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(24))
+    issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accessories: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
 
 
 class Checkpoint(Created, Base):
@@ -50,6 +58,7 @@ class Checkpoint(Created, Base):
     photo_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     ticket_digest: Mapped[str | None] = mapped_column(String(64))
     ticket_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    returned_accessories: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class Acceptance(Created, Base):
@@ -75,6 +84,7 @@ class CheckpointPhoto(Created, Base):
 
 class Comparison(Created, Base):
     __tablename__ = "comparison_results"
+    __table_args__ = (Index("ix_comparison_results_created_at", "created_at"),)
 
     handoff_id: Mapped[UUID] = mapped_column(ForeignKey("handoffs.id"), unique=True)
     payload: Mapped[dict] = mapped_column(JSONB)

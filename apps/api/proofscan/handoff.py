@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
 from sqlalchemy import Select, exists, func, select
 
 from .agent.usage import record_usage
@@ -62,9 +62,17 @@ def move(item: Handoff, target: State) -> None:
     item.status = target
 
 
-class CreateHandoff(Input):
+Accessory = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+
+
+class HandoffSchedule(Input):
+    due_at: AwareDatetime | None = None
+
+
+class CreateHandoff(HandoffSchedule):
     label: Label
     mode: Mode
+    accessories: list[Accessory] = Field(default_factory=list, max_length=12)
 
 
 class HandoffView(BaseModel):
@@ -79,12 +87,16 @@ class HandoffView(BaseModel):
     photo_views: dict[str, list[Angle]] = Field(default_factory=dict)
     next_view: Angle | None = None
     capture_feedback: VisualFinding | None = None
+    due_at: datetime | None
+    accessories: list[str]
+    overdue: bool
 
 
 class CompleteCheckpoint(Input):
     condition: Condition
     note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)] = ""
     reading: Submission | None = None
+    returned_accessories: list[Accessory] | None = Field(default=None, max_length=12)
 
 
 async def load(handoff_id: UUID, owner: UUID, db: DB, *, lock: bool = False) -> Handoff:
@@ -153,6 +165,13 @@ def handoff_view(
             ),
             "photo_views": views,
             "next_view": suggested,
+            "due_at": item.due_at,
+            "accessories": item.accessories,
+            "overdue": (
+                item.due_at is not None
+                and item.due_at < now()
+                and item.status in {State.ACTIVE_HANDOFF, State.RETURN_SCANNING}
+            ),
         }
     )
 
@@ -177,12 +196,59 @@ async def list_handoffs(owner: Owner, db: DB, before: UUID | None = None) -> lis
 async def create_handoff(data: CreateHandoff, owner: Owner, db: DB) -> HandoffView:
     if data.mode == "simulator" and not settings().enable_simulator:
         raise HTTPException(403, "The simulator is disabled.")
+    validate_due_date(data.due_at)
+    if len(set(map(str.casefold, data.accessories))) != len(data.accessories):
+        raise HTTPException(422, "Enter each accessory only once.")
     asset = Asset(
         owner_id=owner, label=data.label, category="object" if data.mode == "visual" else "computer"
     )
     db.add(asset)
     await db.flush()
-    item = Handoff(owner_id=owner, asset_id=asset.id, mode=data.mode, status=State.DRAFT)
+    item = Handoff(
+        owner_id=owner,
+        asset_id=asset.id,
+        mode=data.mode,
+        status=State.DRAFT,
+        due_at=data.due_at,
+        accessories=data.accessories,
+    )
+    db.add(item)
+    await db.flush()
+    return await describe(item, db)
+
+
+def validate_due_date(value: datetime | None) -> None:
+    if value is not None and value <= now():
+        raise HTTPException(422, "Choose a return date in the future.")
+
+
+@router.post("/{handoff_id}/repeat", response_model=HandoffView, status_code=201)
+async def repeat_handoff(
+    handoff_id: UUID, data: HandoffSchedule, owner: Owner, db: DB
+) -> HandoffView:
+    previous = await load(handoff_id, owner, db, lock=True)
+    if previous.status != State.CLOSED:
+        raise HTTPException(409, "Close the previous handoff before starting a new one.")
+    if previous.mode == "simulator" and not settings().enable_simulator:
+        raise HTTPException(403, "The simulator is disabled.")
+    validate_due_date(data.due_at)
+    asset_id = await db.scalar(
+        select(Asset.id).where(Asset.id == previous.asset_id, Asset.owner_id == owner).with_for_update()
+    )
+    if asset_id is None:
+        raise HTTPException(404, "Asset not found.")
+    if await db.scalar(
+        select(exists().where(Handoff.asset_id == asset_id, Handoff.status != State.CLOSED))
+    ):
+        raise HTTPException(409, "This asset already has an open handoff.")
+    item = Handoff(
+        owner_id=owner,
+        asset_id=asset_id,
+        mode=previous.mode,
+        status=State.DRAFT,
+        due_at=data.due_at,
+        accessories=previous.accessories,
+    )
     db.add(item)
     await db.flush()
     return await describe(item, db)
@@ -419,6 +485,13 @@ async def complete_checkpoint(
 ) -> HandoffView:
     item = await load(handoff_id, owner, db, lock=True)
     record = await current_checkpoint(item, db)
+    if record.phase == "return" and item.accessories:
+        if data.returned_accessories is None:
+            raise HTTPException(422, "Review the accessory checklist before recording the return.")
+        returned = set(data.returned_accessories)
+        if not returned.issubset(item.accessories):
+            raise HTTPException(422, "Choose accessories from the original checklist.")
+        record.returned_accessories = [name for name in item.accessories if name in returned]
     has_angle = await db.scalar(
         select(CheckpointPhoto.id)
         .where(
@@ -492,6 +565,12 @@ async def complete_checkpoint(
                 "photo_digests": digests.get(record.id, {}),
             },
         }
+        if item.accessories:
+            payload["schema_version"] = 2
+            payload["accessories"] = {
+                "issued": item.accessories,
+                "returned": record.returned_accessories,
+            }
         signature = signer().sign(payload)
         db.add(
             Comparison(
@@ -547,6 +626,7 @@ async def compare_checkpoint_views(
 async def activate(handoff_id: UUID, owner: Owner, db: DB) -> HandoffView:
     item = await load(handoff_id, owner, db, lock=True)
     move(item, State.ACTIVE_HANDOFF)
+    item.issued_at = now()
     return await describe(item, db)
 
 

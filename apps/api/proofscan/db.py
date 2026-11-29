@@ -55,7 +55,15 @@ class DeletedAccount(Base):
 
 class Verification(Created, Base):
     __tablename__ = "verification_requests"
-    __table_args__ = (Index("ix_verification_owner_created", "owner_id", "created_at", "id"),)
+    __table_args__ = (
+        Index("ix_verification_owner_created", "owner_id", "created_at", "id"),
+        Index("ix_verification_requests_created_at", "created_at"),
+        Index("ix_verification_requests_shared_at", "shared_at"),
+        CheckConstraint(
+            "(merchant_purpose IS NULL) = (inventory_ref IS NULL)",
+            name="ck_verification_merchant_fields",
+        ),
+    )
 
     owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     label: Mapped[str] = mapped_column(String(120))
@@ -65,6 +73,13 @@ class Verification(Created, Base):
     baseline_report_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("reports.id", name="fk_verification_baseline_report", use_alter=True)
     )
+    merchant_purpose: Mapped[str | None] = mapped_column(String(12))
+    inventory_ref: Mapped[str | None] = mapped_column(String(60))
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    shared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    buyer_outcome: Mapped[str | None] = mapped_column(String(16))
+    summary_allowed: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    summary_published: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
 
 class Claim(Base):

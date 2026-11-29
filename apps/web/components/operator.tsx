@@ -44,7 +44,9 @@ export function Operator() {
   });
   const needsSignIn = overview.error instanceof ApiError && overview.error.status === 401;
   return <WorkspaceFrame page="Operator">
-    <div className="page-title"><h1>ProofScan operator</h1><p>Review verification activity and manage report validity.</p></div>
+    <div className="page-title"><h1>ProofScan operator</h1><p>Review verification activity and manage report validity.</p>
+      {overview.isSuccess && <Link className="quiet-link" href="/admin/business">Open business overview</Link>}
+    </div>
     <ErrorNote error={(needsSignIn ? null : overview.error) ?? audit.error ?? metrics.error ?? usage.error ?? results.error ?? action.error} />
     {needsSignIn && <section className="panel form"><h2>Operator sign-in</h2><p>Sign in with an account that has operator access.</p><Link className={buttonVariants()} href={accountHref("sign-in", "/admin")}>Sign in</Link></section>}
     {overview.isPending && <p role="status">Checking operator access…</p>}

@@ -1,5 +1,10 @@
 export type Claims = { memory_gib?: number | null; storage_gb?: number | null; battery_percent?: number | null };
-export type Verification = { id: string; label: string; status: string; created_at: string; expires_at: string; require_exterior?: boolean; is_pickup?: boolean };
+export type MerchantPurpose = "intake" | "sale" | "return";
+export const merchantPurposeLabels: Record<MerchantPurpose, string> = {
+  intake: "Inventory intake", sale: "Pre-sale inspection", return: "Return inspection",
+};
+export type Verification = { id: string; label: string; status: string; created_at: string; expires_at: string; require_exterior?: boolean; is_pickup?: boolean;
+  merchant_purpose?: MerchantPurpose | null; inventory_ref?: string | null };
 export type CaptureLink = { url: string; expires_at: string };
 export type CaptureProgress = { views: Angle[] };
 export type Platform = "windows" | "macos" | "android" | "ios" | "simulator";
@@ -35,7 +40,13 @@ export type Report = {
   pickup?: { baseline_report_id: string; baseline_verification_id: string; baseline_captured_at: string;
     changed_hardware: string[]; compared_hardware: string[]; visuals: VisualFinding[] } | null;
 };
-export type SignedReport = { payload: Report; digest: string; signature: string; key_id: string; valid: boolean; baseline_valid?: boolean | null };
+export type BuyerOutcome = "bought" | "passed" | "deciding";
+export type SignedReport = { payload: Report; digest: string; signature: string; key_id: string; valid: boolean; baseline_valid?: boolean | null;
+  buyer_outcome?: BuyerOutcome | null; outcome_available?: boolean; summary_allowed?: boolean; summary_published?: boolean };
+export type PublicCheckSummary = { report_id: string; valid: boolean; checks: {
+  captured_at: string; platform: Platform; matched_claims: number; differing_claims: number; unavailable_claims: number;
+  functional_checks: number; functional_issues: number; exterior_views: number;
+} | null };
 export type VerificationResult = {
   report_id: string; valid: boolean; invalidated: boolean; digest: string; signature: string; key_id: string; public_key: string | null;
 };
@@ -52,13 +63,29 @@ export type Notification = { id: string; verification_id: string | null; handoff
 export type HandoffMode = "windows" | "visual" | "simulator";
 export type Handoff = { id: string; asset_id: string; label: string; mode: HandoffMode; status: string;
   receiver_accepted: boolean; report_id: string | null; photos: ("baseline" | "return")[];
-  photo_views: Record<string, Angle[]>; next_view: Angle | null; capture_feedback: VisualFinding | null };
+  photo_views: Record<string, Angle[]>; next_view: Angle | null; capture_feedback: VisualFinding | null;
+  due_at?: string | null; accessories?: string[]; overdue?: boolean };
 type Checkpoint = { recorded_at: string; note: string | null; photo_digest: string | null };
 export type HandoffReport = { digest: string; signature: string; key_id: string; valid: boolean; payload: {
   report_id: string; label: string; mode: HandoffMode; baseline: Checkpoint; return: Checkpoint;
   differences: { metric: string; before: string | number | null; after: string | number | null; status: string }[];
   visual_findings?: VisualFinding[];
+  accessories?: { issued: string[]; returned: string[] };
 } };
+
+export type BusinessCounts = { purchases: number; handoffs: number; pickups: number };
+export type BusinessPeriod = BusinessCounts & {
+  active_merchant_workspaces: number; median_share_minutes: number | null;
+  request_count: number; shared_request_count: number;
+};
+export type BusinessOverview = {
+  generated_at: string; current_start: string; previous_start: string;
+  current: BusinessPeriod; previous: BusinessPeriod;
+  trend: (BusinessCounts & { start: string; end: string })[];
+  verification: { requested: number; opened: number; consented: number; submitted: number; shared: number; declined: number; expired: number };
+  handoff: { created: number; baseline: number; issued: number; acknowledged: number; returned: number; comparison_ready: number };
+  attention: { merchant_requests_waiting: number; overdue_handoffs: number; invalidated_reports: number; bought: number; passed: number; deciding: number };
+};
 
 export type CatalogCategory = "phone" | "tablet" | "laptop" | "other";
 export type CatalogItem = {

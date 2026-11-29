@@ -1,0 +1,67 @@
+.business-content, .business-cards, .business-pair {
+  display: grid;
+  gap: 16px;
+}
+.business-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-end: 18px;
+}
+.business-header .page-title { margin-block-end: 0; }
+.business-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.business-controls label { flex: 1 1 132px; max-width: 250px; }
+.business-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr)); }
+.business-card { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.business-card h2 { font-size: .9rem; color: var(--muted); }
+.business-card p, .business-period { color: var(--muted); font-size: .84rem; }
+.business-card .business-previous { padding-block-start: 8px; border-block-start: 1px solid var(--line); }
+.business-value { font-size: clamp(1.3rem, 2.4vw, 1.95rem); letter-spacing: -.04em; line-height: 1.15; }
+.business-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.business-trend, .business-funnel, .business-rows { list-style: none; padding: 0; margin: 0; }
+.business-legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: .84rem; }
+.business-legend span::before {
+  content: "";
+  display: inline-block;
+  width: .72rem;
+  height: .72rem;
+  margin-inline-end: 6px;
+  background: var(--brand);
+  border-radius: 3px;
+}
+.business-legend span + span::before { background: var(--ps-mint-ink); }
+.business-trend { display: grid; gap: 10px; }
+.business-trend li, .business-rows li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: .89rem;
+}
+.business-trend li > :last-child { text-align: end; }
+.business-track {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  height: 12px;
+  overflow: hidden;
+  background: var(--canvas);
+  border-radius: 4px;
+}
+.business-track span { background: var(--brand); }
+.business-track span + span { background: var(--ps-mint-ink); }
+.business-funnel { display: grid; gap: 12px; }
+.business-funnel li { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; font-size: .89rem; }
+.business-funnel progress { grid-column: 1 / -1; width: 100%; height: 10px; accent-color: var(--brand); }
+.business-rows li + li { margin-block-start: 8px; padding-block-start: 8px; border-block-start: 1px solid var(--line); }
+.business-rows strong { text-align: end; }
+.business-content .quiet-link svg { display: inline; }
+@media (max-width: 760px) {
+  .business-pair { grid-template-columns: 1fr; }
+}
+@media (max-width: 480px) {
+  .business-trend li { grid-template-columns: 1fr; }
+  .business-trend li > :last-child { text-align: start; }
+}

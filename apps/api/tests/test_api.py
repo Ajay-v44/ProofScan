@@ -237,6 +237,89 @@ async def consent_and_scan(guest, path):
     }
 
 
+async def test_merchant_summary_consent_redaction_and_business_metrics(clients):
+    client, db_factory = clients
+    async with client() as merchant, client() as seller, client() as stranger, client() as admin:
+        await register(merchant)
+        await register(stranger)
+        operator, _ = await register(admin)
+        settings().admin_subjects.add(UUID(operator))
+        overview = "/api/v1/admin/business?days=28"
+        assert (await seller.get(overview)).status_code == 401
+        assert (await stranger.get(overview)).status_code == 403
+        assert (await admin.get(overview)).json()["current"]["purchases"] == 0
+
+        result = await merchant.post("/api/v1/verifications/merchant", json={
+            "label": "Private device label", "purpose": "intake", "inventory_ref": "STOCK-PRIVATE",
+            "claims": {"memory_gib": 16},
+        })
+        assert result.status_code == 201, result.text
+        item = result.json()
+        path = await open_guest(seller, item["id"], item["guest_url"].split("#")[1])
+        assert "STOCK-PRIVATE" not in (await seller.get(path)).text
+        own_list = await merchant.get("/api/v1/verifications?q=STOCK-PRIVATE")
+        assert [record["id"] for record in own_list.json()] == [item["id"]]
+        assert (await stranger.get("/api/v1/verifications?q=STOCK-PRIVATE")).json() == []
+        async with db_factory.begin() as db:
+            await db.execute(
+                update(Verification).where(Verification.id == UUID(item["id"]))
+                .values(created_at=now() - timedelta(days=3))
+            )
+        assert (await seller.post(path + "/consent", json={
+            "policy_version": "2026-11-23", "accepted": True,
+        })).is_success
+        ticket = (await seller.post(path + "/scan", json={"platform": "windows"})).json()
+        await upload_views(seller, path, ticket)
+        preview = await seller.post(path + "/submit", json={
+            "scan_id": ticket["scan_id"], "challenge": ticket["challenge"], "platform": "windows",
+            "hardware": {"manufacturer": "Private manufacturer", "memory_gib": 16},
+        })
+        assert preview.is_success, preview.text
+        report_id = preview.json()["preview"]["report_id"]
+        public = "/api/v1/reports/" + report_id + "/summary"
+        assert (await stranger.get(public)).status_code == 404
+        share = {"decision": "share", "allow_public_summary": True}
+        assert (await seller.post(path + "/decision", json=share)).is_success
+        assert (await seller.post(path + "/decision", json=share)).is_success
+        owner_path = "/api/v1/verifications/" + item["id"]
+        publication = owner_path + "/public-summary"
+        assert (await stranger.get(public)).status_code == 404
+        assert (await stranger.post(publication, json={"published": True})).status_code == 404
+        assert (await merchant.post(publication, json={"published": True})).status_code == 204
+        summary = await stranger.get(public)
+        assert summary.status_code == 200, summary.text
+        assert summary.headers["Cache-Control"] == "no-store"
+        assert "Private" not in summary.text
+        assert set(summary.json()) == {"report_id", "valid", "checks"}
+        assert summary.json()["checks"]["matched_claims"] == 1
+        assert summary.json()["checks"]["exterior_views"] == 2
+        assert (await merchant.post(owner_path + "/outcome", json={"outcome": "bought"})).status_code == 409
+
+        simulated_id, token = await new_request(merchant)
+        simulated_path = await open_guest(seller, simulated_id, token)
+        reading = await consent_and_scan(seller, simulated_path)
+        assert (await seller.post(simulated_path + "/submit", json=reading)).is_success
+        assert (await seller.post(simulated_path + "/decision", json=share)).is_success
+        denied = await merchant.post(
+            "/api/v1/verifications/" + simulated_id + "/public-summary", json={"published": True},
+        )
+        assert denied.status_code == 409
+        metrics = await admin.get(overview)
+        assert metrics.is_success, metrics.text
+        current = metrics.json()["current"]
+        assert (current["purchases"], current["active_merchant_workspaces"]) == (1, 1)
+        assert (current["shared_request_count"], current["request_count"]) == (1, 1)
+        assert sum(point["purchases"] for point in metrics.json()["trend"]) == 1
+        other_platform = (await admin.get(overview + "&platform=ios")).json()
+        assert other_platform["current"]["purchases"] == 0
+        assert (await admin.post(
+            "/api/v1/admin/reports/" + report_id + "/invalidate", json={"reason": "Fixture review"},
+        )).status_code == 204
+        assert (await stranger.get(public)).json() == {"report_id": report_id, "valid": False, "checks": None}
+        assert (await merchant.post(publication, json={"published": False})).status_code == 204
+        assert (await stranger.get(public)).status_code == 404
+
+
 async def test_consent_replay_privacy_and_admin_invalidation(clients):
     client, _ = clients
     async with client() as buyer, client() as guest, client() as other, client() as admin:
@@ -923,6 +1006,13 @@ async def test_purchase_views_pickup_and_private_report_retrieval(clients, monke
         assert (await buyer.post("/api/v1/agent/ask", json=question)).json()["sources"] == []
         shared = await seller.post(path + "/decision", json={"decision": "share"})
         assert shared.is_success, shared.text
+        outcome_path = "/api/v1/verifications/" + verification + "/outcome"
+        assert (await other.post(outcome_path, json={"outcome": "bought"})).status_code == 404
+        assert (await buyer.post(outcome_path, json={"outcome": "bought"})).status_code == 204
+        detail = await buyer.get("/api/v1/verifications/" + verification + "/report")
+        assert detail.json()["buyer_outcome"] == "bought"
+        assert "buyer_outcome" not in detail.json()["payload"]
+        assert (await buyer.post(outcome_path, json={"outcome": None})).status_code == 204
         result = await buyer.post("/api/v1/agent/ask", json=question)
         assert result.is_success, result.text
         source = result.json()["sources"][0]
@@ -1014,7 +1104,11 @@ async def test_handoff_guide_rejects_dark_views_and_compares_matching_angles(cli
     client, _ = clients
     async with client() as owner:
         await register(owner)
-        created = await owner.post("/api/v1/handoffs", json={"label": "Camera bag", "mode": "visual"})
+        due_date = (now() + timedelta(days=1)).isoformat()
+        created = await owner.post("/api/v1/handoffs", json={
+            "label": "Camera bag", "mode": "visual", "accessories": ["Cable", "Adapter"], "due_at": due_date,
+        })
+        assert created.status_code == 201, created.text
         path = "/api/v1/handoffs/" + created.json()["id"]
         assert (await owner.post(path + "/start", json={})).json()["handoff"]["next_view"] == "front"
         _, dark = cv2.imencode(".jpg", np.zeros((384, 384), dtype=np.uint8))
@@ -1032,7 +1126,20 @@ async def test_handoff_guide_rejects_dark_views_and_compares_matching_angles(cli
         assert returned.json()["capture_feedback"]["status"] == "reused"
         assert returned.json()["next_view"] == "front"
         assert (await owner.get(path + "/photos/baseline?angle=front")).is_success
-        assert (await owner.post(path + "/record", json={"condition": "clean"})).is_success
+        assert (await owner.post(path + "/record", json={"condition": "clean"})).status_code == 422
+        assert (await owner.post(path + "/record", json={
+            "condition": "clean", "returned_accessories": ["Cable"],
+        })).is_success
         report = (await owner.get(path + "/report")).json()
         assert report["valid"]
         assert report["payload"]["visual_findings"][0]["status"] == "reused"
+        assert report["payload"]["accessories"] == {"issued": ["Cable", "Adapter"], "returned": ["Cable"]}
+        assert (await owner.post(path + "/repeat", json={})).status_code == 409
+        assert (await owner.post(path + "/close", json={})).is_success
+        one, two = await asyncio.gather(*[owner.post(path + "/repeat", json={}) for _ in range(2)])
+        assert {one.status_code, two.status_code} == {201, 409}
+        repeated = (one if one.status_code == 201 else two).json()
+        assert repeated["asset_id"] == created.json()["asset_id"]
+        assert repeated["id"] != created.json()["id"]
+        assert repeated["accessories"] == ["Cable", "Adapter"]
+        assert (await owner.get(path + "/report")).json() == report

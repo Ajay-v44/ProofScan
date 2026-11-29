@@ -1,5 +1,14 @@
 # Implementation status
 
+## Business pilot workflows
+
+- Operators can open **Business overview** from `/admin`. It compares two equal periods, charts real signed workflows by week, shows matured purchase cohorts and handoff stages, and counts open merchant requests, overdue assets, invalidations, and self-reported buyer outcomes. The merchant metric counts individual workspaces that shared a merchant inspection. Finance figures need a direct cost source.
+- In **New verification**, choose an intake, pre-sale, or return inspection and enter a private inventory reference. The collector still reviews and consents to the normal evidence flow. Public check summaries require seller opt-in and separate owner publication. Summaries contain the capture date, platform, and check counts. They can be withdrawn, and invalidation removes the check details.
+- Handoffs accept an expected return date and accessories. The owner reviews the accessory checklist at return. A signed report includes those observations when configured. Closing a handoff allows another cycle on the same asset.
+- Migration `0013` backfills verification milestones from existing notifications where available. Apply the migration before serving the updated API. A schema downgrade cannot restore the old one-handoff-per-asset constraint after multiple cycles have been created. At that point, use a forward fix or the documented backup restore procedure.
+
+Local acceptance on November 29, 2026 covered a clean migration and an upgrade with synthetic `0012` records, seller and requester sharing permissions, operator access, public summary withdrawal and invalidation, simulator exclusion, and concurrent repeat handoffs. Ruff, mypy, workspace type checks and web lint passed. Pytest passed 72 tests with one environment-dependent test skipped. Chrome Playwright passed 17 tests with the optional physical Windows collector case skipped. The dashboard was exercised at 390 and 1,280 pixels. The web and desktop frontend builds, mobile unit tests, and Android and iOS bundle exports passed.
+
 ## Implemented
 
 - Local PostgreSQL migrations, local buyer authentication, scoped account-free seller links, consent, explicit sharing and decline, in-app request updates and transactional replay protection.

@@ -30,6 +30,7 @@ export function Seller({ id }: { id: string }) {
   const [file, setFile] = useState<File | null>(null);
   const [checks, setChecks] = useState<FunctionalCheck[]>([]);
   const [copied, setCopied] = useState(false);
+  const [allowSummary, setAllowSummary] = useState(false);
 
   const guest = useQuery({
     queryKey: key,
@@ -70,7 +71,9 @@ export function Seller({ id }: { id: string }) {
     onSuccess: save,
   });
   const decision = useMutation({
-    mutationFn: (choice: "share" | "decline") => api<GuestView>(path + "/decision", { decision: choice }),
+    mutationFn: (choice: "share" | "decline") => api<GuestView>(path + "/decision", {
+      decision: choice, allow_public_summary: choice === "share" && allowSummary,
+    }),
     onSuccess: save,
   });
   const status = guest.data?.verification.status;
@@ -152,6 +155,10 @@ export function Seller({ id }: { id: string }) {
       {status === "SELLER_REVIEW" && guest.data.preview && <section className="panel form">
         <div><h2>Review before sharing</h2><p>The buyer can view these readings only if you choose to share them.</p></div>
         <ReportDetails report={guest.data.preview} photoPath={path + "/photos"} />
+        {!isPickup && guest.data.preview.assurance === "COLLECTOR_REPORTED" && <label className="checkbox">
+          <input type="checkbox" checked={allowSummary} disabled={busy} onChange={event => setAllowSummary(event.target.checked)} />
+          Allow the requester to publish a link showing the scan date, platform, and check counts. Your detailed readings and photos stay private.
+        </label>}
         <div className="actions"><Button disabled={busy} onClick={() => decision.mutate("share")}>Share signed report</Button><Button variant="outline" disabled={busy} onClick={() => decision.mutate("decline")}>Decline to share</Button></div>
       </section>}
       {status === "COMPLETED" && <section className="panel form"><div className="icon-tile mint"><CheckCircle2 size={24} aria-hidden /></div><div><h2>Report shared</h2><p>The buyer can open the signed report from their workspace.</p></div>

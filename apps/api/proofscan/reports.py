@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import cast
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response
@@ -31,7 +32,18 @@ from .handoff_models import (
     ComparisonInvalidation,
     Handoff,
 )
-from .schemas import AdminReason, ReportPayload, SignedReport, VerificationResult, VerificationView
+from .schemas import (
+    AdminReason,
+    BuyerOutcome,
+    PublicCheckSummary,
+    PublicSummaryChecks,
+    PublishSummary,
+    RecordBuyerOutcome,
+    ReportPayload,
+    SignedReport,
+    VerificationResult,
+    VerificationView,
+)
 from .services import advance, signer
 from .signing import Signature, encode
 from .verification import view
@@ -78,15 +90,27 @@ async def public_verify(report_id: UUID, db: DB) -> VerificationResult:
     )
 
 
+async def owned_shared_verification(
+    verification_id: UUID, user: UUID, db: DB, *, lock: bool = False
+) -> Verification:
+    query = select(Verification).where(
+        Verification.id == verification_id,
+        Verification.owner_id == user,
+        Verification.status == Status.COMPLETED,
+    )
+    verification = await db.scalar(query.with_for_update() if lock else query)
+    if verification is None:
+        raise HTTPException(404, "Shared report not found.")
+    return verification
+
+
 @router.get(
     "/verifications/{verification_id}/report",
     response_model=SignedReport,
     response_model_exclude_unset=True,
 )
 async def owner_report(verification_id: UUID, user: Owner, db: DB) -> SignedReport:
-    verification = await db.get(Verification, verification_id)
-    if verification is None or verification.owner_id != user or verification.status != Status.COMPLETED:
-        raise HTTPException(404, "Shared report not found.")
+    verification = await owned_shared_verification(verification_id, user, db)
     report_id = await db.scalar(select(Report.id).where(Report.verification_id == verification_id))
     if report_id is None:
         raise HTTPException(404, "Shared report not found.")
@@ -105,6 +129,81 @@ async def owner_report(verification_id: UUID, user: Owner, db: DB) -> SignedRepo
         key_id=signature.key_id,
         valid=not invalidated and signer().verify(report.payload, signature),
         baseline_valid=baseline_valid,
+        buyer_outcome=cast(BuyerOutcome | None, verification.buyer_outcome),
+        outcome_available=(
+            verification.baseline_report_id is None
+            and verification.merchant_purpose is None
+            and payload.assurance == "COLLECTOR_REPORTED"
+        ),
+        summary_allowed=verification.summary_allowed,
+        summary_published=verification.summary_published,
+    )
+
+
+@router.post("/verifications/{verification_id}/outcome", status_code=204, response_class=Response)
+async def record_outcome(
+    verification_id: UUID, data: RecordBuyerOutcome, user: Owner, db: DB
+) -> None:
+    verification = await owned_shared_verification(verification_id, user, db, lock=True)
+    assurance = await db.scalar(
+        select(Report.payload["assurance"].astext).where(Report.verification_id == verification_id)
+    )
+    if verification.baseline_report_id or verification.merchant_purpose or assurance != "COLLECTOR_REPORTED":
+        raise HTTPException(409, "Purchase outcomes are available for original buyer verifications.")
+    verification.buyer_outcome = data.outcome
+
+
+@router.post("/verifications/{verification_id}/public-summary", status_code=204, response_class=Response)
+async def set_public_summary(
+    verification_id: UUID, data: PublishSummary, user: Owner, db: DB
+) -> None:
+    verification = await owned_shared_verification(verification_id, user, db, lock=True)
+    if data.published:
+        if not verification.summary_allowed:
+            raise HTTPException(409, "The seller did not authorize a public summary.")
+        report_id = await db.scalar(select(Report.id).where(Report.verification_id == verification_id))
+        if report_id is None or not (await public_verify(report_id, db)).valid:
+            raise HTTPException(409, "Publish a summary from a valid report.")
+    verification.summary_published = data.published
+
+
+@router.get("/reports/{report_id}/summary", response_model=PublicCheckSummary)
+async def public_summary(report_id: UUID, db: DB) -> PublicCheckSummary:
+    row = (
+        await db.execute(
+            select(Report, ReportSignature, Invalidation.report_id)
+            .join(Verification, Report.verification_id == Verification.id)
+            .join(ReportSignature, ReportSignature.report_id == Report.id)
+            .outerjoin(Invalidation, Invalidation.report_id == Report.id)
+            .where(
+                Report.id == report_id,
+                Verification.status == Status.COMPLETED,
+                Verification.summary_allowed,
+                Verification.summary_published,
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(404, "This public summary is unavailable.")
+    report, signature, invalidated = row
+    if invalidated or not signer().verify(
+        report.payload, Signature(signature.digest, signature.value, signature.key_id)
+    ):
+        return PublicCheckSummary(report_id=report_id, valid=False)
+    payload = ReportPayload.model_validate(report.payload)
+    return PublicCheckSummary(
+        report_id=report_id,
+        valid=True,
+        checks=PublicSummaryChecks(
+            captured_at=payload.captured_at,
+            platform=payload.platform,
+            matched_claims=sum(check.status == "MATCH" for check in payload.findings),
+            differing_claims=sum(check.status == "MISMATCH" for check in payload.findings),
+            unavailable_claims=sum(check.status == "UNAVAILABLE" for check in payload.findings),
+            functional_checks=len(payload.functional),
+            functional_issues=sum(check.result == "ISSUE" for check in payload.functional),
+            exterior_views=len(payload.visual_evidence),
+        ),
     )
 
 

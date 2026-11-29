@@ -1,6 +1,6 @@
 "use client";
 
-import { api, ApiError, type Notification, type Report, type Verification } from "@proofscan/api-client";
+import { api, ApiError, merchantPurposeLabels, type Notification, type Report, type Verification } from "@proofscan/api-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight, Bell, FileCheck2, FolderOpen, Grid2X2, Laptop,
@@ -48,6 +48,18 @@ const examples = [
 ];
 const filters: Filter[] = ["All", "In progress", "Shared", "Closed"];
 const closed = ["DECLINED", "EXPIRED", "CANCELLED", "FAILED"];
+const nextActions: Record<string, string> = {
+  LINK_CREATED: "Send the private link to the person collecting evidence.",
+  SELLER_OPENED: "Waiting for consent to collect readings and photos.",
+  CONSENTED: "Waiting for the device scan to start.",
+  SCANNING: "Waiting for readings and photos to be submitted.",
+  SELLER_REVIEW: "Waiting for the seller’s decision to share.",
+  COMPLETED: "Open the signed report to review what was checked.",
+  DECLINED: "The seller declined to share. Ask if they’re willing to run a new check.",
+  EXPIRED: "Create a fresh request if you still need a report.",
+  CANCELLED: "Access was revoked. Create a new request if you still need a report.",
+  FAILED: "Create a fresh request to run the check again.",
+};
 
 function rowFilter(status: string, filter: Filter) {
   if (filter === "Shared") return status === "COMPLETED";
@@ -71,7 +83,10 @@ function VerificationDetails({ record }: { record: Verification }) {
     { label: "Signed report shared", at: 5 }];
   return <div className="detail-body">
     <Status value={record.status} />
+    {nextActions[record.status] && <p>{nextActions[record.status]}</p>}
     <dl className="detail-metadata">
+      {record.merchant_purpose && <div><dt>Inspection</dt><dd>{merchantPurposeLabels[record.merchant_purpose]}</dd></div>}
+      {record.inventory_ref && <div><dt>Inventory reference</dt><dd>{record.inventory_ref}</dd></div>}
       <div><dt>Created</dt><dd>{new Date(record.created_at).toLocaleString()}</dd></div>
       <div><dt>Seller link expires</dt><dd>{new Date(record.expires_at).toLocaleString()}</dd></div>
     </dl>
@@ -125,7 +140,9 @@ function Records({ rows, showExamples, pending, onExample, onRecord, onRefresh, 
           {visible.map(row => <li className="verification-item" key={row.id}>
             <button type="button" className="record-main" onClick={() => onRecord(row)}>
               <span className="device-thumb thumb-lilac"><Laptop size={24} strokeWidth={1.65} aria-hidden /></span>
-              <span className="record-text"><strong>{row.label}</strong><time dateTime={row.created_at}>{new Date(row.created_at).toLocaleDateString()}</time></span>
+              <span className="record-text"><strong>{row.label}</strong>
+                {row.merchant_purpose && <span>{merchantPurposeLabels[row.merchant_purpose]} · {row.inventory_ref}</span>}
+                <time dateTime={row.created_at}>{new Date(row.created_at).toLocaleDateString()}</time></span>
             </button>
             <div className="record-end"><Status value={row.status} />
               {row.status === "COMPLETED" ? <Link className="text-action" href={"/reports/" + row.id}>Open report</Link>

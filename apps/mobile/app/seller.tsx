@@ -8,7 +8,7 @@ import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Image, Linking, Platform, Pressable, Share, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Image, Linking, Platform, Pressable, Share, StyleSheet, Switch, Text, View, useWindowDimensions } from "react-native";
 import { runDeviceTool, type MobileReadings } from "../src/device-tools";
 import { apiOrigin, useSession } from "../src/session";
 import { Action, Failure, Panel, Screen, StepRail, styles } from "../src/ui";
@@ -50,6 +50,7 @@ export default function Seller() {
   const [cameraSettingsError, setCameraSettingsError] = useState<unknown>(null);
   const [localCamera, setLocalCamera] = useState(false);
   const [plan, setPlan] = useState<DevicePlan | null>(null);
+  const [summaryConsentFor, setSummaryConsentFor] = useState<string | null>(null);
   const platform = Platform.OS === "ios" ? "ios" : "android";
   const path = "/guest/" + session?.id;
   const key = ["mobile-seller", session?.id];
@@ -185,7 +186,9 @@ export default function Seller() {
     onError: () => { setTicket(null); void guest.refetch(); },
   });
   const decision = useMutation({
-    mutationFn: (value: "share" | "decline") => call<GuestView>("/decision", { decision: value }),
+    mutationFn: (value: "share" | "decline") => call<GuestView>("/decision", {
+      decision: value, allow_public_summary: value === "share" && summaryConsentFor === session?.id,
+    }),
     onSuccess: save,
     onError: () => { void guest.refetch(); },
   });
@@ -296,6 +299,12 @@ export default function Seller() {
           uri={apiOrigin() + "/api/v1" + path + "/photos/" + item.id} token={session.guestToken}
           paired={width >= 360 && fontScale <= 1.3} />)}</View>
       </>}
+      {session && !guest.data?.verification.is_pickup && preview.assurance === "COLLECTOR_REPORTED" && <View>
+        <Text style={styles.fieldLabel}>Allow a public check summary</Text>
+        <Text style={styles.text}>The requester may publish the scan date, platform, and check counts. Your detailed readings and photos stay private.</Text>
+        <Switch accessibilityLabel="Allow a public check summary" disabled={busy}
+          value={summaryConsentFor === session.id} onValueChange={enabled => setSummaryConsentFor(enabled ? session.id : null)} />
+      </View>}
       <Action disabled={busy} onPress={() => decision.mutate("share")}>{decision.isPending ? "Saving decision…" : "Share signed report"}</Action>
       <Action quiet disabled={busy} onPress={() => decision.mutate("decline")}>Decline to share</Action>
     </Panel>}

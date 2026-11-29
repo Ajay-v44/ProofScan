@@ -18,6 +18,7 @@ from .agent.device import router as device_agent
 from .agent.routes import router as advisor
 from .agent.telemetry import flush_telemetry
 from .auth import router as auth
+from .business import router as business
 from .capabilities import CAPABILITIES, Capability
 from .config import settings
 from .db import database
@@ -108,6 +109,7 @@ for router in (
     guest_router,
     reports,
     admin_router,
+    business,
     evidence_router,
     capture,
     buyer_photos,

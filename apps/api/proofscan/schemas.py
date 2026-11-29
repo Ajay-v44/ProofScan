@@ -44,6 +44,23 @@ class CreateVerification(Input):
     claims: Claims = Field(default_factory=Claims)
 
 
+MerchantPurpose = Literal["intake", "sale", "return"]
+BuyerOutcome = Literal["bought", "passed", "deciding"]
+
+
+class MerchantInspection(CreateVerification):
+    purpose: MerchantPurpose
+    inventory_ref: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+
+
+class RecordBuyerOutcome(Input):
+    outcome: BuyerOutcome | None
+
+
+class PublishSummary(Input):
+    published: bool
+
+
 class VerificationView(BaseModel):
     id: UUID
     label: str
@@ -54,7 +71,12 @@ class VerificationView(BaseModel):
     is_pickup: bool = False
 
 
-class CreatedVerification(VerificationView):
+class OwnerVerification(VerificationView):
+    merchant_purpose: MerchantPurpose | None = None
+    inventory_ref: str | None = None
+
+
+class CreatedVerification(OwnerVerification):
     guest_url: str
 
 
@@ -118,6 +140,7 @@ class Submission(Input):
 
 class Decision(Input):
     decision: Literal["share", "decline"]
+    allow_public_summary: bool = False
 
 
 class AdminReason(Input):
@@ -193,6 +216,27 @@ class SignedReport(BaseModel):
     key_id: str
     valid: bool
     baseline_valid: bool | None = None
+    buyer_outcome: BuyerOutcome | None = None
+    outcome_available: bool = False
+    summary_allowed: bool = False
+    summary_published: bool = False
+
+
+class PublicSummaryChecks(BaseModel):
+    captured_at: datetime
+    platform: Platform
+    matched_claims: int
+    differing_claims: int
+    unavailable_claims: int
+    functional_checks: int
+    functional_issues: int
+    exterior_views: int
+
+
+class PublicCheckSummary(BaseModel):
+    report_id: UUID
+    valid: bool
+    checks: PublicSummaryChecks | None = None
 
 
 class VerificationResult(BaseModel):

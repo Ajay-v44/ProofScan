@@ -41,7 +41,9 @@ from .schemas import (
     FunctionalReading,
     GuestExchange,
     GuestView,
+    MerchantInspection,
     NotificationView,
+    OwnerVerification,
     ReportPayload,
     ScanTicket,
     StartScan,
@@ -87,8 +89,28 @@ async def create(data: CreateVerification, owner: Owner, db: DB) -> CreatedVerif
     return await open_request(data, owner, db)
 
 
+@owner_router.post("/verifications/merchant", response_model=CreatedVerification, status_code=201)
+async def create_merchant_inspection(
+    data: MerchantInspection, owner: Owner, db: DB
+) -> CreatedVerification:
+    return await open_request(data, owner, db, merchant=data)
+
+
+def owner_view(item: Verification) -> OwnerVerification:
+    return OwnerVerification.model_validate({
+        **view(item).model_dump(),
+        "merchant_purpose": item.merchant_purpose,
+        "inventory_ref": item.inventory_ref,
+    })
+
+
 async def open_request(
-    data: CreateVerification, owner: UUID, db: DB, *, baseline_report_id: UUID | None = None
+    data: CreateVerification,
+    owner: UUID,
+    db: DB,
+    *,
+    baseline_report_id: UUID | None = None,
+    merchant: MerchantInspection | None = None,
 ) -> CreatedVerification:
     expires = now() + timedelta(days=2)
     item = Verification(
@@ -97,6 +119,8 @@ async def open_request(
         status=Status.DRAFT,
         expires_at=expires,
         baseline_report_id=baseline_report_id,
+        merchant_purpose=merchant.purpose if merchant else None,
+        inventory_ref=merchant.inventory_ref if merchant else None,
     )
     db.add(item)
     await db.flush()
@@ -105,7 +129,7 @@ async def open_request(
     db.add(Claim(verification_id=item.id, **data.claims.model_dump()))
     advance(db, item, Status.LINK_CREATED)
     return CreatedVerification(
-        **view(item).model_dump(),
+        **owner_view(item).model_dump(),
         guest_url=f"{settings().web_origin.rstrip('/')}/seller/{item.id}#{raw}",
     )
 
@@ -127,20 +151,21 @@ async def create_recheck(verification_id: UUID, owner: Owner, db: DB) -> Created
     return await open_request(data, owner, db, baseline_report_id=report_id)
 
 
-@owner_router.get("/verifications", response_model=list[VerificationView])
+@owner_router.get("/verifications", response_model=list[OwnerVerification])
 async def verifications(
     owner: Owner,
     db: DB,
     offset: Annotated[int, Query(ge=0)] = 0,
     before: UUID | None = None,
     q: Annotated[str | None, Query(max_length=120)] = None,
-) -> list[VerificationView]:
+) -> list[OwnerVerification]:
     page = select(Verification).where(Verification.owner_id == owner)
     if q and (term := q.strip()):
         page = page.where(
             or_(
                 Verification.label.icontains(term, autoescape=True),
                 cast(Verification.id, String).icontains(term, autoescape=True),
+                Verification.inventory_ref.icontains(term, autoescape=True),
             )
         )
     if before is not None:
@@ -150,7 +175,7 @@ async def verifications(
         .offset(offset)
         .limit(PAGE_SIZE)
     )
-    return [view(item) for item in rows]
+    return [owner_view(item) for item in rows]
 
 
 @owner_router.get("/notifications", response_model=list[NotificationView])
@@ -240,6 +265,7 @@ async def exchange(verification_id: UUID, data: GuestExchange, response: Respons
     item, guest = await guest_credential(verification_id, data.token, db)
     if item.status == Status.LINK_CREATED:
         advance(db, item, Status.SELLER_OPENED, notify=True)
+        item.opened_at = now()
     set_cookie(
         response,
         GUEST_COOKIE,
@@ -450,6 +476,12 @@ async def decide(data: Decision, current: GuestSession, db: DB) -> GuestView:
                 value=signature.value,
                 key_id=signature.key_id,
             )
+        )
+        item.shared_at = now()
+        item.summary_allowed = (
+            data.allow_public_summary
+            and item.baseline_report_id is None
+            and report.payload.get("assurance") == "COLLECTOR_REPORTED"
         )
         advance(db, item, Status.COMPLETED)
         await index_shared_report(db, item.owner_id, report)

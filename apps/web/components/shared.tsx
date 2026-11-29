@@ -36,7 +36,7 @@ export function Status({ value }: { value: string }) {
     EXPIRED: "Expired", FAILED: "Failed", MATCH: "Match", MISMATCH: "Mismatch", UNAVAILABLE: "Unavailable",
   };
   return <span className={"status " + (["COMPLETED", "MATCH", "SHARED"].includes(value) ? "good"
-    : ["DECLINED", "FAILED", "MISMATCH"].includes(value) ? "warning" : "")}>{labels[value] ?? value}</span>;
+    : ["DECLINED", "FAILED", "MISMATCH", "Overdue"].includes(value) ? "warning" : "")}>{labels[value] ?? value}</span>;
 }
 
 export function ErrorNote({ error }: { error: unknown }) {

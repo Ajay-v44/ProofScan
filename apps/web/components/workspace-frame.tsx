@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { Brand, ProductFooter } from "./shared";
 
 export type WorkspaceSection = "Home" | "Verifications" | "Activity";
-type WorkspacePage = WorkspaceSection | "Handoffs" | "Buyer chat" | "Operator" | "Purchase report" | "Profile";
+type WorkspacePage = WorkspaceSection | "Handoffs" | "Buyer chat" | "Operator" | "Business overview" | "Purchase report" | "Profile";
 
 const destinations = [
   { name: "Home", href: "/workspace", Icon: House, section: "Home", compact: true },
