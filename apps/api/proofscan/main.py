@@ -9,6 +9,7 @@ from alembic.script import ScriptDirectory
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -27,6 +28,7 @@ from .evidence import buyer_photos, capture
 from .evidence import router as evidence_router
 from .handoff import router as handoffs
 from .pricing import pricing_provider
+from .rate_limits import counters, public_request_retry_after
 from .reports import admin_router
 from .reports import router as reports
 from .request_policy import RequestPolicy, response_headers
@@ -51,12 +53,19 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        if counters.cache_info().currsize:
+            await counters().aclose()
+            counters.cache_clear()
         await database().dispose()
         await asyncio.to_thread(flush_telemetry)
 
 
 app = FastAPI(title="ProofScan", version="0.1.0", lifespan=lifespan)
-app.add_middleware(RequestPolicy, web_origin=lambda: settings().web_origin.rstrip("/"))
+app.add_middleware(
+    RequestPolicy,
+    web_origin=lambda: settings().web_origin.rstrip("/"),
+    rate_limit=public_request_retry_after,
+)
 
 
 @app.exception_handler(Exception)
@@ -88,6 +97,12 @@ async def health() -> dict[str, str]:
         raise HTTPException(503, "Database readiness check failed.") from exc
     if versions != migration_heads():
         raise HTTPException(503, "Database schema does not match this release.")
+    if settings().deployment_environment == "production":
+        try:
+            async with asyncio.timeout(3):
+                await counters().ping()
+        except (RedisError, TimeoutError, OSError) as exc:
+            raise HTTPException(503, "Request rate limit service is unavailable.") from exc
     return {"status": "ok"}
 
 

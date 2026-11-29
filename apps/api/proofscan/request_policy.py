@@ -1,10 +1,11 @@
 import asyncio
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from time import perf_counter
 from uuid import uuid4
 
+from redis.exceptions import RedisError
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -64,9 +65,15 @@ async def read_body(receive: Receive, headers: Headers, limit: int) -> bytes | N
 
 
 class RequestPolicy:
-    def __init__(self, app: ASGIApp, web_origin: Callable[[], str]):
+    def __init__(
+        self,
+        app: ASGIApp,
+        web_origin: Callable[[], str],
+        rate_limit: Callable[[str, str], Awaitable[int | None]] | None = None,
+    ):
         self.app = app
         self.web_origin = web_origin
+        self.rate_limit = rate_limit
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -91,6 +98,18 @@ class RequestPolicy:
             origin = request_headers.get("origin")
             if method in WRITE_METHODS and origin is not None and origin != self.web_origin():
                 raise InvalidBody(403, "This site cannot submit requests to ProofScan.")
+            if self.rate_limit is not None:
+                try:
+                    retry_after = await self.rate_limit(method, scope["path"])
+                except (RedisError, OSError) as exc:
+                    raise InvalidBody(503, "This request is temporarily unavailable.") from exc
+                if retry_after is not None:
+                    await JSONResponse(
+                        {"detail": "Too many requests. Try again shortly."},
+                        status_code=429,
+                        headers={"Retry-After": str(retry_after)},
+                    )(scope, receive, respond)
+                    return
             photo = method == "POST" and scope["path"].rstrip("/").endswith("/photos")
             body = await read_body(
                 receive, request_headers, MAX_PHOTO_BYTES if photo else MAX_BODY_BYTES

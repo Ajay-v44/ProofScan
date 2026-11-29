@@ -234,6 +234,7 @@ export function Workspace({ initialSection, initialOverlay }: { initialSection: 
   const router = useRouter();
   const client = useQueryClient();
   const [section, setSection] = useState(initialSection);
+  const optionsButton = useRef<HTMLButtonElement>(null);
   const [overlay, setOverlay] = useState<Overlay>(initialOverlay);
   const [sample, setSample] = useState<Example | null>(null);
   const [selected, setSelected] = useState<Verification | null>(null);
@@ -286,7 +287,7 @@ export function Workspace({ initialSection, initialOverlay }: { initialSection: 
             <Button className="top-new" onClick={create} aria-label="New verification"><Plus size={17} aria-hidden /><span>New verification</span></Button>
           </>
             : <Link className={buttonVariants({ variant: "outline" })} href={accountHref("sign-in", section === "Home" ? "/workspace" : `/workspace?view=${section.toLowerCase()}`)}>Sign in</Link>}
-          <button type="button" className="icon-button top-account" aria-label="Workspace options" onClick={() => setOverlay("account")}><Ellipsis size={21} aria-hidden /></button>
+          <button ref={optionsButton} type="button" className="icon-button top-account" aria-label="Workspace options" onClick={() => setOverlay("account")}><Ellipsis size={21} aria-hidden /></button>
       </>}>
         <ErrorNote error={sessionError ?? logout.error ?? rows.error ?? activity.error} />
         <div className="work-title">
@@ -348,7 +349,7 @@ export function Workspace({ initialSection, initialOverlay }: { initialSection: 
       }} />
     </Dialog>}
     {overlay === "seller" && <Dialog title="Open a seller link" description="Use the private link the buyer sent you." onClose={close}><SellerLink /></Dialog>}
-    {overlay === "account" && <Dialog title="Workspace options" onClose={close}>
+    {overlay === "account" && <Dialog title="Workspace options" onClose={close} triggerRef={optionsButton}>
       <div className="dialog-form"><ErrorNote error={logout.error} />
         <div className="search-results">
           <button type="button" onClick={() => setOverlay("seller")}>Open a seller link</button>

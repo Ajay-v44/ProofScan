@@ -102,6 +102,7 @@ test("account pages work across phone and desktop widths, with one-time local re
   await page.getByLabel("New password", { exact: true }).fill(replacement);
   await page.getByRole("button", { name: "Save new password" }).click();
   await expect(page.getByRole("status")).toContainText("Your password has been updated.");
+  await expect(page.getByText("Checking recovery options…")).toHaveCount(0);
   await page.getByRole("link", { name: "Go to sign in" }).click();
   await page.getByLabel("Email address").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(replacement);

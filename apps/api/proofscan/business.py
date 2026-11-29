@@ -247,11 +247,13 @@ async def overview(
     trend = []
     for offset in range(0, days, 7):
         start = current_start + timedelta(days=offset)
-        trend.append(TrendPoint(
-            start=start,
-            end=start + timedelta(days=7),
-            **weekly.get(start, Counts()).model_dump(),
-        ))
+        trend.append(
+            TrendPoint(
+                start=start,
+                end=start + timedelta(days=7),
+                **weekly.get(start, Counts()).model_dump(),
+            )
+        )
     verification = (await db.execute(VERIFICATION_FUNNEL, parameters)).mappings().one()
     handoff = (await db.execute(HANDOFF_FUNNEL, parameters)).mappings().one()
     attention = (await db.execute(ATTENTION, parameters)).mappings().one()

@@ -22,7 +22,12 @@ class Handoff(Created, Base):
         Index("ix_handoff_owner_created", "owner_id", "created_at", "id"),
         Index("ix_handoffs_created_at", "created_at"),
         Index("ix_handoffs_asset_id", "asset_id"),
-        Index("uq_handoffs_open_asset", "asset_id", unique=True, postgresql_where=text("status <> 'CLOSED'")),
+        Index(
+            "uq_handoffs_open_asset",
+            "asset_id",
+            unique=True,
+            postgresql_where=text("status <> 'CLOSED'"),
+        ),
     )
 
     owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))

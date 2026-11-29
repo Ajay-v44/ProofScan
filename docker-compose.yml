@@ -5,6 +5,10 @@ x-api-environment: &api-environment
   DATABASE_POOL_SIZE: ${DATABASE_POOL_SIZE:-5}
   DATABASE_MAX_OVERFLOW: ${DATABASE_MAX_OVERFLOW:-5}
   REDIS_URL: redis://redis:6379/0
+  AUTH_REQUESTS_PER_MINUTE: ${AUTH_REQUESTS_PER_MINUTE:-300}
+  PHOTO_REQUESTS_PER_MINUTE: ${PHOTO_REQUESTS_PER_MINUTE:-180}
+  GUEST_REQUESTS_PER_MINUTE: ${GUEST_REQUESTS_PER_MINUTE:-600}
+  MOONSHOT_REQUESTS_PER_DAY: ${MOONSHOT_REQUESTS_PER_DAY:-1000}
   WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
   AUTH_MODE: ${AUTH_MODE:-local}
   LOCAL_AUTH_SECRET: ${LOCAL_AUTH_SECRET:-}
@@ -19,7 +23,6 @@ x-api-environment: &api-environment
   EVIDENCE_RETENTION_DAYS: ${EVIDENCE_RETENTION_DAYS:-30}
   KIMI_API_KEY: ${KIMI_API_KEY:-}
   KIMI_BASE_URL: ${KIMI_BASE_URL:-https://api.moonshot.ai/v1}
-  KIMI_MODEL: ${KIMI_MODEL:-}
   KIMI_VISION_MODEL: ${KIMI_VISION_MODEL:-}
   AGENT_MODEL: ${AGENT_MODEL:-kimi-k3}
   AGENT_TEST_MODEL: ${AGENT_TEST_MODEL:-kimi-k2.6}
@@ -46,6 +49,9 @@ services:
       retries: 12
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -78,6 +84,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
   worker:
     image: proofscan-worker:local
     build:
@@ -111,5 +119,6 @@ services:
       api:
         condition: service_healthy
 volumes:
+  redis-data:
   postgres-data:
   agent-model-cache:

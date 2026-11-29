@@ -10,6 +10,7 @@ import { Button, buttonVariants } from "./ui/button";
 type Created = Verification & { guest_url: string };
 type RequestDetails = { label: string; claims: Claims };
 type MerchantDetails = RequestDetails & { purpose: MerchantPurpose; inventory_ref: string };
+type ClaimSuggestions = Claims & { evidence?: Partial<Record<keyof Claims, string>> };
 
 const inspectionGuidance: Record<MerchantPurpose, string> = {
   intake: "Record the device as received. Use the expected specification if you have one.",
@@ -30,13 +31,19 @@ export function NewVerification({ onClose, onComplete, listingAssistance }: { on
   const [purpose, setPurpose] = useState<MerchantPurpose | "buyer">("buyer");
   const [specs, setSpecs] = useState({ memory: "", storage: "", battery: "" });
   const suggest = useMutation({
-    mutationFn: () => api<Claims>("/claims/suggest", { listing }),
-    onSuccess: claims => setSpecs(previous => ({
+    gcTime: 0,
+    mutationFn: (text: string) => api<ClaimSuggestions>("/claims/suggest", { listing: text }),
+  });
+  const evidence = Object.values(suggest.data?.evidence ?? {});
+  function applySuggestedClaims() {
+    const claims = suggest.data;
+    if (!claims) return;
+    setSpecs(previous => ({
       memory: claims.memory_gib != null ? String(claims.memory_gib) : previous.memory,
       storage: claims.storage_gb != null ? String(claims.storage_gb) : previous.storage,
       battery: claims.battery_percent != null ? String(claims.battery_percent) : previous.battery,
-    })),
-  });
+    }));
+  }
   const create = useMutation({
     mutationFn: (data: RequestDetails | MerchantDetails) =>
       api<Created>("purpose" in data ? "/verifications/merchant" : "/verifications", data),
@@ -81,10 +88,17 @@ export function NewVerification({ onClose, onComplete, listingAssistance }: { on
     <fieldset className="verification-fields"><legend>{purpose === "buyer" ? "Seller’s advertised specs" : "Expected device specs"}</legend>
     <p>Enter the values you want compared with the scan. Unspecified values are optional.</p>
     {listingAssistance && purpose === "buyer" && <details><summary>Suggest claims from listing text</summary>
-      <div className="form"><label>Listing text<textarea value={listing} onChange={event => setListing(event.target.value)} maxLength={2400} rows={4} /></label>
-        <p>ProofScan sends this text to Moonshot when you request suggestions. Remove contact details first and check the suggested specs.</p>
-        <Button variant="outline" disabled={listing.trim().length < 8 || suggest.isPending} onClick={() => suggest.mutate()}>Suggest claims</Button>
+      <div className="form"><label>Listing text<textarea value={listing} disabled={suggest.isPending} onChange={event => {
+        setListing(event.target.value);
+        if (suggest.data || suggest.isError) suggest.reset();
+      }} maxLength={2400} rows={4} /></label>
+        <p>ProofScan looks for explicit memory, storage, and battery health claims. Review the matching text before using the suggestions.</p>
+        <Button variant="outline" disabled={listing.trim().length < 8 || suggest.isPending} onClick={() => suggest.mutate(listing)}>Suggest claims</Button>
         <ErrorNote error={suggest.error} />
+        {suggest.isSuccess && (evidence.length ? <>
+          <ul aria-label="Matching listing text">{evidence.map(source => <li key={source}>{source}</li>)}</ul>
+          <Button variant="outline" onClick={applySuggestedClaims}>Use suggestions</Button>
+        </> : <p role="status">No explicit claims found. You can enter the values manually.</p>)}
       </div></details>}
     <div className="input-grid">
       <label>Memory (GiB)<input name="memory" type="number" min={1} max={1024} placeholder="16" value={specs.memory} onChange={event => setSpecs({ ...specs, memory: event.target.value })} /></label>

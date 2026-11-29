@@ -231,7 +231,7 @@
 }
 @media (max-width:520px) {
   .buyer-chat {
-    height: clamp(455px,calc(100dvh - 170px),680px);
+    height: clamp(320px,calc(100dvh - 190px),680px);
   }
   .buyer-chat-header .button {
     padding-inline: 7px;

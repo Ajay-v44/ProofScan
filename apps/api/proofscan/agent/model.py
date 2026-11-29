@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from ..config import settings
 from ..providers import model_controls, token_count
+from ..rate_limits import moonshot_allowed
 from .middleware import model_timeout
 from .telemetry import AgentTrace, Event
 
@@ -53,7 +54,7 @@ async def decide[T: BaseModel](
 ) -> T | None:
     config = settings()
     timeout = model_timeout(trace, approved=approved)
-    if not config.kimi_api_key or not timeout:
+    if not config.kimi_api_key or not timeout or not await moonshot_allowed():
         return None
     model_id = model or config.agent_model
     use_tool = model_id.startswith("kimi-k3")

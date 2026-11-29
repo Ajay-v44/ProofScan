@@ -223,9 +223,7 @@ def validate_due_date(value: datetime | None) -> None:
 
 
 @router.post("/{handoff_id}/repeat", response_model=HandoffView, status_code=201)
-async def repeat_handoff(
-    handoff_id: UUID, data: HandoffSchedule, owner: Owner, db: DB
-) -> HandoffView:
+async def repeat_handoff(handoff_id: UUID, data: HandoffSchedule, owner: Owner, db: DB) -> HandoffView:
     previous = await load(handoff_id, owner, db, lock=True)
     if previous.status != State.CLOSED:
         raise HTTPException(409, "Close the previous handoff before starting a new one.")

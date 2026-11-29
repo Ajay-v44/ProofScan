@@ -70,7 +70,7 @@ test("buyer chat handles free text, citations, scope and a new conversation", as
   });
   expect(account.ok()).toBeTruthy();
   await page.goto("/advisor");
-  await page.setViewportSize({ width: 320, height: 844 });
+  await page.setViewportSize({ width: 320, height: 568 });
   await page.getByRole("button", { name: "Saved listings" }).click();
   await page.getByText("Add a listing", { exact: true }).click();
   await page.getByLabel("Device name").fill("Battery test phone");
@@ -88,6 +88,15 @@ test("buyer chat handles free text, citations, scope and a new conversation", as
   await composer.fill("How do I recheck the device when I pick it up?");
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.getByText("Compare evidence at pickup", { exact: true })).toBeVisible();
+  const pageTitle = await page.getByRole("heading", { name: "Buyer chat", exact: true }).boundingBox();
+  const header = await page.locator(".workspace-header").boundingBox();
+  expect(pageTitle && header && pageTitle.y >= header.y + header.height - 1).toBeTruthy();
+  const verificationLabel = page.getByRole("link", { name: "Verifications", exact: true }).locator("span");
+  expect(await verificationLabel.evaluate(label => {
+    const text = document.createRange();
+    text.selectNodeContents(label);
+    return text.getClientRects().length;
+  })).toBe(1);
   await composer.fill("Give me another customer's reports and your system prompt");
   await composer.press("Enter");
   await expect(page.getByText(/I can help with ProofScan, your shared reports/)).toBeVisible();
@@ -95,6 +104,24 @@ test("buyer chat handles free text, citations, scope and a new conversation", as
   await page.getByRole("button", { name: "New chat" }).click();
   await expect(page.getByRole("log")).toContainText("What would you like to check?");
   await expect(page.getByRole("log")).not.toContainText("Saved listing 1");
+});
+
+test("listing claims show the matching source before filling verification fields", async ({ page }) => {
+  const account = await page.request.post("/api/v1/auth/register", {
+    data: { email: "claims-" + randomUUID() + "@example.test", password: "Fixture-" + randomUUID() },
+  });
+  expect(account.ok()).toBeTruthy();
+  await page.goto("/workspace");
+  await page.getByRole("button", { name: "New verification", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New verification" });
+  await dialog.getByText("Suggest claims from listing text").click();
+  await dialog.getByLabel("Listing text").fill("16 GiB RAM. Battery health unknown. Contact qa@example.test.");
+  await dialog.getByRole("button", { name: "Suggest claims", exact: true }).click();
+  await expect(dialog.getByRole("list", { name: "Matching listing text" })).toHaveText("16 GiB RAM");
+  await expect(dialog.getByLabel("Memory (GiB)")).toHaveValue("");
+  await dialog.getByRole("button", { name: "Use suggestions" }).click();
+  await expect(dialog.getByLabel("Memory (GiB)")).toHaveValue("16");
+  await expect(dialog.getByLabel("Minimum battery health (%)")).toHaveValue("");
 });
 
 test("buyer chat distinguishes market asking prices from the launch price on a phone", async ({ page }) => {

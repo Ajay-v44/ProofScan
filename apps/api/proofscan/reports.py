@@ -141,22 +141,22 @@ async def owner_report(verification_id: UUID, user: Owner, db: DB) -> SignedRepo
 
 
 @router.post("/verifications/{verification_id}/outcome", status_code=204, response_class=Response)
-async def record_outcome(
-    verification_id: UUID, data: RecordBuyerOutcome, user: Owner, db: DB
-) -> None:
+async def record_outcome(verification_id: UUID, data: RecordBuyerOutcome, user: Owner, db: DB) -> None:
     verification = await owned_shared_verification(verification_id, user, db, lock=True)
     assurance = await db.scalar(
         select(Report.payload["assurance"].astext).where(Report.verification_id == verification_id)
     )
-    if verification.baseline_report_id or verification.merchant_purpose or assurance != "COLLECTOR_REPORTED":
+    if (
+        verification.baseline_report_id
+        or verification.merchant_purpose
+        or assurance != "COLLECTOR_REPORTED"
+    ):
         raise HTTPException(409, "Purchase outcomes are available for original buyer verifications.")
     verification.buyer_outcome = data.outcome
 
 
 @router.post("/verifications/{verification_id}/public-summary", status_code=204, response_class=Response)
-async def set_public_summary(
-    verification_id: UUID, data: PublishSummary, user: Owner, db: DB
-) -> None:
+async def set_public_summary(verification_id: UUID, data: PublishSummary, user: Owner, db: DB) -> None:
     verification = await owned_shared_verification(verification_id, user, db, lock=True)
     if data.published:
         if not verification.summary_allowed:

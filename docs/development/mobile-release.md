@@ -35,6 +35,7 @@ Run the first two commands before attempting the store builds. The native splash
 
 ## Release checks
 
+- Run Expo Doctor and the production npm advisory scan. The root lock pins a patched minimatch version for Expo Fingerprint. Remove the override when the supported Expo SDK resolves a patched dependency directly, then rerun fingerprint generation and both platform bundle exports.
 - On physical Android and iOS devices, check the launcher icon, cold launch, foreground recovery, safe areas, text scaling, VoiceOver or TalkBack, and the Android back button. Disable the network before opening the app, then verify that **Try again** recovers once the network returns.
 - Sign in and out of the shared workspace, open a report and verify that ordinary same-origin navigation works. Test against the production authentication configuration. If authentication uses another origin, verify an explicitly supported system-browser sign-in and callback before release.
 - Create a seller link from the workspace. Paste it into the scanner, decline camera access, and complete verification using device readings alone. Repeat with access granted and each photo angle, including cancel, retake and permanent camera denial. Check screen rotation and app backgrounding while the system camera is open.

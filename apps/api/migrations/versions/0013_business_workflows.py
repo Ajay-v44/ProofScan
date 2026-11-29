@@ -17,8 +17,12 @@ def upgrade() -> None:
         table.add_column(sa.Column("opened_at", sa.DateTime(timezone=True)))
         table.add_column(sa.Column("shared_at", sa.DateTime(timezone=True)))
         table.add_column(sa.Column("buyer_outcome", sa.String(16)))
-        table.add_column(sa.Column("summary_allowed", sa.Boolean(), nullable=False, server_default=sa.false()))
-        table.add_column(sa.Column("summary_published", sa.Boolean(), nullable=False, server_default=sa.false()))
+        table.add_column(
+            sa.Column("summary_allowed", sa.Boolean(), nullable=False, server_default=sa.false())
+        )
+        table.add_column(
+            sa.Column("summary_published", sa.Boolean(), nullable=False, server_default=sa.false())
+        )
         table.create_check_constraint(
             "ck_verification_merchant_fields", "(merchant_purpose IS NULL) = (inventory_ref IS NULL)"
         )
@@ -41,11 +45,16 @@ def upgrade() -> None:
 
     op.add_column("handoffs", sa.Column("issued_at", sa.DateTime(timezone=True)))
     op.add_column("handoffs", sa.Column("due_at", sa.DateTime(timezone=True)))
-    op.add_column("handoffs", sa.Column("accessories", postgresql.JSONB(), nullable=False, server_default="[]"))
+    op.add_column(
+        "handoffs", sa.Column("accessories", postgresql.JSONB(), nullable=False, server_default="[]")
+    )
     op.add_column("handoff_checkpoints", sa.Column("returned_accessories", postgresql.JSONB()))
     op.drop_constraint("handoffs_asset_id_key", "handoffs", type_="unique")
     op.create_index(
-        "uq_handoffs_open_asset", "handoffs", ["asset_id"], unique=True,
+        "uq_handoffs_open_asset",
+        "handoffs",
+        ["asset_id"],
+        unique=True,
         postgresql_where=sa.text("status <> 'CLOSED'"),
     )
     op.create_index("ix_handoffs_asset_id", "handoffs", ["asset_id"])
@@ -66,7 +75,12 @@ def downgrade() -> None:
         op.drop_index(index, table_name="verification_requests")
     op.drop_constraint("ck_verification_merchant_fields", "verification_requests", type_="check")
     for name in (
-        "summary_published", "summary_allowed", "buyer_outcome", "shared_at", "opened_at",
-        "inventory_ref", "merchant_purpose",
+        "summary_published",
+        "summary_allowed",
+        "buyer_outcome",
+        "shared_at",
+        "opened_at",
+        "inventory_ref",
+        "merchant_purpose",
     ):
         op.drop_column("verification_requests", name)

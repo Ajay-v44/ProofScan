@@ -1,11 +1,10 @@
-import httpx
 import numpy as np
 import pytest
 
 from proofscan.inspection import inspect
-from proofscan.providers import MoonshotProvider
 from proofscan.schemas import Claims, Hardware
 from proofscan.services import fixture_hardware
+from proofscan.suggestions import extract_claims
 from proofscan.visual import cv2, process_photo
 
 
@@ -44,24 +43,29 @@ def test_image_quality_and_reencoding():
         process_photo(b"invalid media")
 
 
-async def test_provider_accepts_only_structured_claims(monkeypatch):
-    actual = httpx.AsyncClient
-
-    def send(request):
-        assert request.url.path == "/v1/chat/completions"
-        return httpx.Response(
-            200,
-            json={
-                "choices": [{"message": {"content": '{"memory_gib":16,"storage_gb":1000}'}}],
-                "usage": {"prompt_tokens": 19, "completion_tokens": 11},
-            },
-        )
-
-    monkeypatch.setattr(
-        httpx, "AsyncClient", lambda **kwargs: actual(transport=httpx.MockTransport(send), **kwargs)
+def test_listing_suggestions_require_explicit_claims_and_show_exact_evidence():
+    result = extract_claims(
+        "16 GiB RAM; SSD: 1.5 TB; minimum battery health 85%. Contact: qa@example.test."
     )
-    result = await MoonshotProvider("https://provider.example/v1", "test-only", "fixture").suggest(
-        "16GiB and 1TB"
-    )
-    assert result.claims.memory_gib == 16
-    assert result.input_tokens == 19
+    assert (result.memory_gib, result.storage_gb, result.battery_percent) == (16, 1500, 85)
+    assert result.evidence == {
+        "memory_gib": "16 GiB RAM",
+        "storage_gb": "SSD: 1.5 TB",
+        "battery_percent": "minimum battery health 85%",
+    }
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        "Laptop with charger. Memory, storage and battery health are unknown.",
+        "RAM 8 GB. RAM 32 GB. Seller is unsure which is installed.",
+        "RAM 16 GB or 32 GB. SSD up to 1 TB. Battery health unknown.",
+        "128 GB external SSD. 256 GB SD card. Battery charged to 95%.",
+        "RAM 16 GB / 32 GB. Battery health 109%. Internal storage 0 GB.",
+        "Contact qa@example.test. 16 GiB and 1 TB capacity.",
+    ],
+)
+def test_listing_suggestions_withhold_conflicting_or_unlabelled_values(listing):
+    result = extract_claims(listing)
+    assert result.model_dump(exclude_none=True) == {"evidence": {}}

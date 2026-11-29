@@ -9,6 +9,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from ..config import settings
+from ..rate_limits import moonshot_allowed
 from .guardrails import device_models, normalized
 from .schemas import Market, QuoteCondition
 
@@ -45,7 +46,7 @@ MARKETS = {
 }
 MANUFACTURERS = ("apple.com", "samsung.com", "store.google.com", "oneplus.com", "mi.com", "lenovo.com")
 FINANCING = re.compile(
-    r"\b(?:per month|monthly|emi|installments?|per week|trade[ -]in|launch price|msrp|was priced|starting at|up to|save|sold out|out of stock|currently unavailable|parts only|prepaid price|card offer)\b|/\s*(?:mo|month)\b"
+    r"\b(?:per month|monthly|emi|installments?|per week|trade[ -]in|launch price|msrp|was priced|starts? at|starting at|up to|save|sold out|out of stock|currently unavailable|parts only|prepaid price|card offer)\b|/\s*(?:mo|month)\b"
 )
 PRICE_AMOUNT = r"(\d{1,6}(?:[ ,]\d{2,3}){0,3}(?:\.\d{2})?)"
 STORAGE = re.compile(r"\b(?:(64|128|256|512|1024|2048)\s*gb|([12])\s*tb)\b")
@@ -162,10 +163,16 @@ def facts_from_results(
         title = clean_text(title, 400)
         if link is None or link[1] in seen or device_models(title) != [device]:
             continue
-        text = title + " " + clean_text(snippet, 1500)
+        combined = f"{title} {clean_text(snippet, 1500)}"
+        # A snippet can summarize several products. Only extract facts from text with one model.
+        text = combined if device_models(combined) == [device] else title
         amount, condition, storage = None, None, None
         if pricing:
-            if not FINANCING.search(text) and not ACCESSORIES.search(title):
+            if (
+                link[0] in merchants
+                and not FINANCING.search(combined)
+                and not ACCESSORIES.search(combined)
+            ):
                 amount = money_minor(text, symbol, currency)
                 condition = quote_condition(text)
                 sizes = storage_values(text)
@@ -175,11 +182,11 @@ def facts_from_results(
                 size_detail = f" · {storage} GB" if storage else ""
                 detail = f"{format_money(amount, currency)} · {condition or 'condition unconfirmed'}{size_detail}"
         else:
-            details = [
-                f"{label.capitalize()} {match[1]}{unit}"
-                for label, pattern, unit in SPECS
-                if (match := pattern.search(text))
-            ]
+            details = []
+            for label, pattern, unit in SPECS:
+                values = set(pattern.findall(text))
+                if len(values) == 1:
+                    details.append(f"{label.capitalize()} {values.pop()}{unit}")
             detail = " · ".join(details[:3]) or "Open the product page for specifications"
         seen.add(link[1])
         facts.append(SearchFact(device, link[0], link[1], detail, amount, condition, storage))
@@ -205,7 +212,7 @@ def facts_from_results(
 
 async def search_results(query: str) -> object:
     config = settings()
-    if not config.kimi_api_key:
+    if not config.kimi_api_key or not await moonshot_allowed():
         return None
     try:
         async with (

@@ -97,11 +97,13 @@ async def create_merchant_inspection(
 
 
 def owner_view(item: Verification) -> OwnerVerification:
-    return OwnerVerification.model_validate({
-        **view(item).model_dump(),
-        "merchant_purpose": item.merchant_purpose,
-        "inventory_ref": item.inventory_ref,
-    })
+    return OwnerVerification.model_validate(
+        {
+            **view(item).model_dump(),
+            "merchant_purpose": item.merchant_purpose,
+            "inventory_ref": item.inventory_ref,
+        }
+    )
 
 
 async def open_request(

@@ -53,6 +53,13 @@ class DeletedAccount(Base):
     provider_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
 
 
+class RevokedSession(Base):
+    __tablename__ = "revoked_sessions"
+
+    token_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class Verification(Created, Base):
     __tablename__ = "verification_requests"
     __table_args__ = (

@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import hmac
 import secrets
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Annotated, Any
 from uuid import UUID
@@ -16,8 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .blocking_work import WorkBudget
 from .config import settings
-from .db import DeletedAccount, User, now, session
+from .db import DeletedAccount, RevokedSession, User, now, session
 from .schemas import Credentials
+from .services import token_hash
 from .signing import decode, encode
 
 DB = Annotated[AsyncSession, Depends(session, scope="function")]
@@ -65,10 +66,11 @@ async def session_claims(token: str) -> dict[str, Any]:
                 options={"require": ["sub", "exp", "iat"]},
             )
         UUID(claims["sub"])
+        datetime.fromtimestamp(int(claims["exp"]), UTC)
         return claims
     except jwt.PyJWKClientConnectionError as exc:
         raise HTTPException(503, "Sign-in service is unavailable.") from exc
-    except (jwt.PyJWTError, ValueError, TypeError) as exc:
+    except (jwt.PyJWTError, ValueError, TypeError, OverflowError, OSError) as exc:
         raise HTTPException(401, "Your session has expired. Sign in again.") from exc
 
 
@@ -76,21 +78,38 @@ async def subject(token: str) -> UUID:
     return UUID((await session_claims(token))["sub"])
 
 
-async def current_user(request: Request, db: DB) -> UUID:
+def request_token(request: Request) -> str | None:
     header = request.headers.get("Authorization", "")
-    token = (
-        header.removeprefix("Bearer ") if header.startswith("Bearer ") else request.cookies.get(COOKIE)
-    )
+    scheme, _, credential = header.partition(" ")
+    return credential if scheme.lower() == "bearer" else request.cookies.get(COOKIE)
+
+
+def session_digest(token: str) -> str:
+    # The verified signing input identifies the token even if the signature encoding varies.
+    return token_hash(token.rsplit(".", 1)[0])
+
+
+async def current_user(request: Request, db: DB) -> UUID:
+    token = request_token(request)
     if not token:
         raise HTTPException(401, "Sign in to continue.")
     claims = await session_claims(token)
     user = UUID(claims["sub"])
+    revoked = (
+        select(RevokedSession.token_digest)
+        .where(RevokedSession.token_digest == session_digest(token))
+        .exists()
+    )
     if settings().auth_mode == "local":
-        version = await db.scalar(select(User.session_version).where(User.id == user))
+        version = await db.scalar(select(User.session_version).where(User.id == user, ~revoked))
         if version is None or claims.get("v", 0) != version:
             raise HTTPException(401, "Sign in again.")
     else:
-        if await db.get(DeletedAccount, user) is not None:
+        deleted = select(DeletedAccount.id).where(DeletedAccount.id == user).exists()
+        stopped, removed = (await db.execute(select(revoked, deleted))).one()
+        if stopped:
+            raise HTTPException(401, "Sign in again.")
+        if removed:
             raise HTTPException(401, "This account has been deleted.")
         if await db.scalar(select(User.id).where(User.id == user)) is None:
             await db.execute(insert(User).values(id=user).on_conflict_do_nothing(index_elements=["id"]))
@@ -133,6 +152,7 @@ def login(response: Response, user: UUID, version: int = 0) -> dict[str, str]:
             "iat": issued,
             "exp": issued + timedelta(hours=8),
             "iss": "proofscan-local",
+            "jti": secrets.token_urlsafe(16),
             "v": version,
         },
         local_key(),
@@ -216,13 +236,29 @@ async def identity(user: Owner) -> dict[str, str | bool]:
     return {
         "user_id": str(user),
         "admin": user in settings().admin_subjects,
-        "listing_assistance": bool(settings().kimi_api_key),
+        "listing_assistance": True,
         "simulator_enabled": settings().enable_simulator,
     }
 
 
 @router.post("/logout", status_code=204)
-async def logout() -> Response:
+async def logout(request: Request, db: DB) -> Response:
+    if token := request_token(request):
+        try:
+            claims = await session_claims(token)
+        except HTTPException as exc:
+            if exc.status_code != 401:
+                raise
+        else:
+            statement = insert(RevokedSession).values(
+                token_digest=session_digest(token),
+                expires_at=datetime.fromtimestamp(int(claims["exp"]), UTC),
+            )
+            await db.execute(
+                statement.on_conflict_do_nothing(index_elements=[RevokedSession.token_digest])
+            )
     response = Response(status_code=204)
-    response.delete_cookie(COOKIE)
+    response.delete_cookie(
+        COOKIE, secure=settings().web_origin.startswith("https://"), httponly=True, samesite="strict"
+    )
     return response

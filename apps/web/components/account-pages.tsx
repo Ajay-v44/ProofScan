@@ -49,7 +49,7 @@ export function AccountPage({ mode, next = "/workspace" }: { mode: Mode; next?: 
   const [done, setDone] = useState<string>();
   const recovery = mode === "forgot-password" || mode === "reset-password";
   const options = useQuery({
-    queryKey: ["recovery-options"], enabled: recovery,
+    queryKey: ["recovery-options"], enabled: recovery && !done,
     queryFn: () => api<{ method: RecoveryMethod }>("/auth/recovery"),
   });
   const local = options.data?.method === "code";
@@ -105,8 +105,8 @@ export function AccountPage({ mode, next = "/workspace" }: { mode: Mode; next?: 
             {recovery && <span className="account-symbol"><KeyRound size={22} aria-hidden /></span>}
             <h1 id="account-title">{title}</h1><p>{intro}</p>
           </header>
-          {recovery && options.isPending && <p role="status">Checking recovery options…</p>}
-          {recovery && options.isError && <><ErrorNote error={options.error} /><Button variant="outline" onClick={() => void options.refetch()}>Try again</Button></>}
+          {recovery && !done && options.isPending && <p role="status">Checking recovery options…</p>}
+          {recovery && !done && options.isError && <><ErrorNote error={options.error} /><Button variant="outline" onClick={() => void options.refetch()}>Try again</Button></>}
           {done ? <div className="account-complete" role="status">
             {mode === "forgot-password" ? <Mail size={22} aria-hidden /> : <Check size={22} aria-hidden />}
             <p>{done}</p><Link className={buttonVariants()} href={mode === "forgot-password" ? resetUrl : accountHref("sign-in", next)}>

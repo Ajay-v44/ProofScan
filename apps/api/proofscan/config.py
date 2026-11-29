@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     database_pool_size: int = Field(default=5, ge=1, le=100)
     database_max_overflow: int = Field(default=5, ge=0, le=100)
     redis_url: str = "redis://127.0.0.1:6379/0"
+    auth_requests_per_minute: int = Field(default=300, ge=1)
+    photo_requests_per_minute: int = Field(default=180, ge=1)
+    guest_requests_per_minute: int = Field(default=600, ge=1)
+    moonshot_requests_per_day: int = Field(default=1000, ge=1)
     web_origin: str = "http://localhost:3000"
     auth_mode: Literal["local", "supabase"] = "local"
     local_auth_secret: SecretStr | None = None
@@ -32,7 +36,6 @@ class Settings(BaseSettings):
     evidence_retention_days: int = Field(default=30, ge=1, le=365)
     kimi_api_key: SecretStr | None = None
     kimi_base_url: str = "https://api.moonshot.ai/v1"
-    kimi_model: str = "kimi-k3"
     kimi_vision_model: str = ""
     agent_model: str = "kimi-k3"
     agent_test_model: str = "kimi-k2.6"

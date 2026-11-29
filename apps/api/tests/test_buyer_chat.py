@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from proofscan.agent import chat, market
-from proofscan.agent.chat import Selection, build_chat, make_plan
+from proofscan.agent.chat import Selection, budget_limit, build_chat, make_plan
 from proofscan.agent.schemas import ChatRequest
 from proofscan.agent.telemetry import AgentTrace
 
@@ -71,8 +71,73 @@ def test_retailer_evidence_requires_exact_variant_and_unambiguous_price():
     assert "marker" not in str(facts)
 
 
+def test_mixed_models_cannot_supply_a_price_or_specification_for_the_requested_variant():
+    payload = {
+        "search_results": [
+            outlet("Refurbished iPhone 15 Pro 128 GB", "phone", "The iPhone 15 is ₹ 49,999."),
+            outlet("iPhone 15 Pro specs", "display", "iPhone 15 Pro Max has a 6.7-inch display."),
+            outlet("iPhone 15 Pro specs", "mixed", "6.7-inch display. 6.1-inch display."),
+        ],
+    }
+    assert all(
+        f.price_minor is None for f in market.facts_from_results(payload, "iphone 15 pro", "IN", True)
+    )
+    assert all(
+        f.detail == "Open the product page for specifications"
+        for f in market.facts_from_results(payload, "iphone 15 pro", "IN", False)
+    )
+
+
+@pytest.mark.parametrize(
+    ("question", "limit"),
+    [
+        ("less than $500?", (499, "USD")),
+        ("under $499.99?", (499, "USD")),
+        ("at most 1,200.50 GBP.", (1200, "GBP")),
+        ("under 1.5k INR", (1499, "INR")),
+    ],
+)
+def test_whole_unit_catalog_budgets_preserve_boundary_and_currency(question, limit):
+    assert budget_limit(question, "IN") == limit
+
+
 async def unexpected(*_args):
     pytest.fail("An out-of-scope source or provider was called")
+
+
+@pytest.mark.parametrize(
+    ("message", "history"),
+    [
+        ("What does an iPhone 15 Pro cost in Malaysia?", []),
+        ("How about in Malaysia?", ["What does an iPhone 15 Pro cost in India?"]),
+        ("What does it cost?", ["How much is an iPhone 15 Pro in Malaysia?"]),
+        ("Which of my phones is under CAD 500?", []),
+        ("Which of my phones is under 500 CAD?", []),
+    ],
+)
+async def test_unknown_markets_and_currencies_abstain_without_retrieval(monkeypatch, message, history):
+    monkeypatch.setattr(chat, "search_market", unexpected)
+    monkeypatch.setattr(chat, "lookup_launch", unexpected)
+    result = await build_chat(
+        ChatRequest(message=message, history=history),
+        AgentTrace(uuid4(), "chat"),
+        unexpected,
+        unexpected,
+    )
+    assert result.status == "needs_input"
+    assert not result.sources and not result.pricing
+
+
+async def test_curated_guide_does_not_depend_on_optional_model_review(monkeypatch):
+    monkeypatch.setattr(chat, "decide", unexpected)
+    result = await build_chat(
+        ChatRequest(message="How do I recheck a device at pickup?", allow_model=True),
+        AgentTrace(uuid4(), "chat"),
+        unexpected,
+        unexpected,
+    )
+    assert result.status == "answer"
+    assert result.sources[0].title == "Compare evidence at pickup"
 
 
 @pytest.mark.asyncio
@@ -119,6 +184,16 @@ async def test_only_canonical_device_data_leaves_proofscan(monkeypatch):
 async def test_independent_reviewer_can_only_remove_draft_sources(monkeypatch, verdict, expected_status):
     calls = []
 
+    async def search(*_args, **_kwargs):
+        return [
+            market.SearchFact(
+                "iphone 15 pro", "apple.com", "https://apple.com/iphone", "Display size 6.1 in"
+            ),
+            market.SearchFact(
+                "iphone 15 pro", "cashify.in", "https://cashify.in/iphone", "Display size 6.1 in"
+            ),
+        ]
+
     async def decide(_prompt, facts, _shape, _trace, *, approved, operation, model=None):
         assert approved
         calls.append(operation)
@@ -131,13 +206,14 @@ async def test_independent_reviewer_can_only_remove_draft_sources(monkeypatch, v
         return Selection(sources=verdict)
 
     monkeypatch.setattr(chat, "decide", decide)
+    monkeypatch.setattr(chat, "search_market", search)
     monkeypatch.setattr(
         chat, "settings", lambda: SimpleNamespace(agent_review_model="fixture-review-model")
     )
     trace = AgentTrace(uuid4(), "recommendation")
     answer = await build_chat(
         ChatRequest(
-            message="What is ProofScan? Explain privacy, visible-only-in-chat.", allow_model=True
+            message="Display specs for iPhone 15 Pro. Note: visible-only-in-chat.", allow_model=True
         ),
         trace,
         unexpected,

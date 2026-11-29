@@ -343,6 +343,7 @@ thead th { background: var(--canvas); color: var(--muted); font-size: .875rem; f
 }
 @media (max-width: 365px) {
   .workspace-header-inner, .public-head-inner { gap: 2px; }
+  .navigation { grid-template-columns: minmax(0,.82fr) minmax(0,1.18fr) repeat(2,minmax(0,1fr)); }
   .public-navigation .nav-link svg { display: none; }
   .public-navigation .nav-link { padding-inline: 4px; }
 }

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from proofscan.account_deletion import finish_hosted_deletions
 from proofscan.agent.models import AgentExecution
 from proofscan.config import settings
-from proofscan.db import CaptureLink, Evidence, Verification, database, now
+from proofscan.db import CaptureLink, Evidence, RevokedSession, Verification, database, now
 from proofscan.domain import TRANSITIONS, Status
 from proofscan.handoff_models import Checkpoint, CheckpointPhoto
 from proofscan.services import advance
@@ -130,7 +130,26 @@ async def purge_evidence() -> int:
                 links = await connection.execute(
                     delete(CaptureLink).where(CaptureLink.scan_id.in_(select(due_links.c.scan_id)))
                 )
-            counts = [checkpoints.rowcount, evidence.rowcount, views.rowcount, links.rowcount]
+                due_sessions = (
+                    select(RevokedSession.token_digest)
+                    .where(RevokedSession.expires_at <= cutoff)
+                    .order_by(RevokedSession.expires_at, RevokedSession.token_digest)
+                    .with_for_update(skip_locked=True)
+                    .limit(BATCH_SIZE)
+                    .cte()
+                )
+                sessions = await connection.execute(
+                    delete(RevokedSession).where(
+                        RevokedSession.token_digest.in_(select(due_sessions.c.token_digest))
+                    )
+                )
+            counts = [
+                checkpoints.rowcount,
+                evidence.rowcount,
+                views.rowcount,
+                links.rowcount,
+                sessions.rowcount,
+            ]
             total += sum(counts)
             if max(counts) < BATCH_SIZE or monotonic() >= deadline:
                 break

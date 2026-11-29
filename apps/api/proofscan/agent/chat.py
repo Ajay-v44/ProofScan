@@ -2,6 +2,8 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from decimal import Decimal
+from math import ceil, floor
 from time import perf_counter
 from typing import Annotated, Literal
 from uuid import UUID
@@ -31,10 +33,26 @@ RESEARCH = re.compile(
     r"\b(?:search|look up|specs?|specifications?|display|camera|processor|ram|storage|battery|refresh rate|compare|review|good|describe|tell me about|what do you think)\b"
 )
 BUYING_LIMIT = re.compile(
-    r"\b(?:under|below|budget(?: of)?)\s*(?:₹|\$|£|inr|usd|gbp|rs\.?)?\s*(\d[\d,]{0,8})(k)?\b"
+    r"\b(?:under|below|less than|at most|up to|no more than|maximum(?: of)?|budget(?: of)?)\b"
+    r"|(?<![<])<=?(?=\s*[\w$£₹€])"
 )
+BUDGET_AMOUNT = re.compile(
+    r"\s*(?:([a-z]{3}\b|rs\.?|[$£₹€])\s*)?"
+    r"(\d{1,3}(?:,\d{2,3})+|\d{1,9})(\.\d{1,2})?\s*(k\b)?(?!\w|[.,]\d)"
+    r"(?:\s+(usd|gbp|inr|[a-z]{3}(?=\s*(?:$|[?.!,]))))?"
+)
+BUDGET_ALTERNATIVE = re.compile(r"\s*(?:to\b|or\b|and\b|[-–])\s*(?:[a-z]{3}\s+|[$£₹€]\s*)?\d")
+BUDGET_CURRENCIES = {
+    "$": "USD",
+    "usd": "USD",
+    "£": "GBP",
+    "gbp": "GBP",
+    "₹": "INR",
+    "inr": "INR",
+    "rs": "INR",
+}
 FOLLOWUP = re.compile(
-    r"^(?:and |also |what about |how about |which (?:one|of (?:these|them))|why\b|does (?:it|that)\b|how much|cost\b|is (?:it|that)\b|what if|tell me more)"
+    r"^(?:and |also |actually[, ]|what about |how about |which (?:one|of (?:these|them))|why\b|(?:what )?does (?:it|that)\b|how much|cost\b|is (?:it|that)\b|what if|tell me more)"
 )
 SHOPPING = re.compile(
     r"\b(?:compare|pick|buy|choose|recommend|better|best|battery|memory|ram|storage|ssd|budget|phones?|laptops?|tablets?|models?|devices?|condition)\b"
@@ -48,6 +66,9 @@ MARKET_NAMES: tuple[tuple[Market, re.Pattern[str]], ...] = (
 )
 UNSUPPORTED_MARKET = re.compile(
     r"€|\b(?:cad|aud|eur|aed|sgd|jpy|nzd)\b|\b(?:in|for) (?:canada|australia|new zealand|europe|eu|united arab emirates|uae|singapore|japan|germany|france)\b"
+)
+LOCATION_PHRASE = re.compile(
+    r"\bin\s+(?:the\s+)?(?!good\b|poor\b|fair\b|excellent\b|mint\b|used\b|new\b|refurbished\b|stock\b|person\b|comparison\b|this\b|my\b|a\b|an\b|which\b|what\b)([a-z][a-z .'-]{1,55})"
 )
 
 Intent = Literal["help", "catalog", "market", "specs", "outside"]
@@ -80,6 +101,42 @@ def requested_market(text: str, fallback: Market) -> Market:
         if pattern.search(text):
             return market
     return "IN" if "₹" in text else "GB" if "£" in text else "US" if "$" in text else fallback
+
+
+def market_mentions(text: str) -> set[Market]:
+    return {market for market, pattern in MARKET_NAMES if pattern.search(text)}
+
+
+def ambiguous_market(text: str, history: str) -> bool:
+    for message in (text, history):
+        mentions = market_mentions(message)
+        locations = LOCATION_PHRASE.findall(message)
+        if UNSUPPORTED_MARKET.search(message) or len(mentions) > 1:
+            return True
+        if locations:
+            return any(not market_mentions("in " + location) for location in locations)
+        if mentions or any(symbol in message for symbol in "$£₹"):
+            return False
+    return False
+
+
+def budget_limit(text: str, market: Market) -> tuple[int, str] | None:
+    text = normalized(text)
+    limits = list(BUYING_LIMIT.finditer(text))
+    if not limits:
+        return None
+    match = BUDGET_AMOUNT.match(text, limits[0].end())
+    if len(limits) != 1 or match is None or BUDGET_ALTERNATIVE.match(text, match.end()):
+        raise ValueError("Ambiguous budget")
+    before, whole, fraction, thousands, after = match.groups()
+    currencies = {BUDGET_CURRENCIES.get(token.strip(".")) for token in (before, after) if token}
+    if None in currencies or len(currencies) > 1:
+        raise ValueError("Ambiguous budget currency")
+    amount = Decimal(whole.replace(",", "") + (fraction or "")) * (1000 if thousands else 1)
+    maximum = ceil(amount) - 1 if limits[0][0] in {"under", "below", "less than", "<"} else floor(amount)
+    if not 1 <= maximum <= 100_000_000:
+        raise ValueError("Budget outside the supported range")
+    return maximum, next((currency for currency in currencies if currency), MARKETS[market][1])
 
 
 def make_plan(data: ChatRequest) -> Plan:
@@ -165,11 +222,8 @@ async def catalog_evidence(
     plan: Plan,
     search: Callable[[Question, str], Awaitable[CatalogSearch]],
     trace: AgentTrace,
+    limit: tuple[int, str] | None,
 ) -> tuple[list[Evidence], str]:
-    budget = None
-    if cap := BUYING_LIMIT.search(plan.question) or BUYING_LIMIT.search(plan.history):
-        amount = int(cap[1].replace(",", "")) * (1000 if cap[2] else 1)
-        budget = amount if 1 <= amount <= 100_000_000 else None
     category_pattern = r"\b(phone|laptop|tablet)s?\b"
     categories = set(
         re.findall(category_pattern, plan.question) or re.findall(category_pattern, plan.history)
@@ -179,8 +233,8 @@ async def catalog_evidence(
         previous_question=plan.history[:600] or None,
         category=categories.pop() if len(categories) == 1 else None,
         reports_only=not data.include_listings,
-        budget=budget,
-        currency=MARKETS[plan.market][1] if budget is not None else None,
+        budget=limit[0] if limit else None,
+        currency=limit[1] if limit else None,
     )
     started = perf_counter()
     result = await search(question, " ".join(filter(None, [plan.question, plan.history])))
@@ -303,7 +357,7 @@ async def review(
     allowed = {"help": {"help"}, "catalog": {"report", "listing"}, "market": {"web"}, "specs": {"web"}}
     eligible = [item for item in evidence if item.kind in allowed.get(plan.intent, set())][:6]
     verdict = "local"
-    if data.allow_model and plan.intent in {"help", "market", "specs"} and eligible:
+    if data.allow_model and plan.intent in {"market", "specs"} and eligible:
         # Candidate text is curated or deterministically extracted. The model gets no private catalog or URLs.
         facts = {
             "intent": plan.intent,
@@ -369,7 +423,14 @@ async def build_chat(
         evidence = help_evidence(find_guides(plan.question) or find_guides(plan.history))
         summary = ""
     elif plan.intent == "catalog":
-        evidence, summary = await catalog_evidence(data, plan, search, trace)
+        try:
+            limit = budget_limit(plan.question, plan.market) or budget_limit(plan.history, plan.market)
+        except ValueError:
+            return ChatResponse(
+                status="needs_input",
+                message="What is your maximum budget? Give one amount in INR, USD or GBP, such as up to USD 500.",
+            )
+        evidence, summary = await catalog_evidence(data, plan, search, trace, limit)
         if not evidence:
             return ChatResponse(
                 status="needs_input",
@@ -386,10 +447,7 @@ async def build_chat(
                 status="needs_input",
                 message="Which storage capacity should I price first? Each estimate compares listings with the same storage.",
             )
-        if (
-            UNSUPPORTED_MARKET.search(plan.question)
-            or sum(bool(pattern.search(plan.question)) for _, pattern in MARKET_NAMES) > 1
-        ):
+        if ambiguous_market(plan.question, plan.history):
             return ChatResponse(
                 status="needs_input",
                 message="Which market should I check? Public device research supports India, the United States, and the United Kingdom, one market per question.",
@@ -410,7 +468,7 @@ async def build_chat(
         if plan.intent == "market":
             summary = f"Here’s the pricing evidence I could verify for {country}. Retailer prices come from indexed listings. Check the listing for the current price, condition, and availability."
         else:
-            summary = f"Here are published device details for {country}. Open the sources to confirm the exact configuration."
+            summary = f"Here are sources for the requested device in {country}. Open the product pages to confirm the exact configuration."
 
     verified = await review(evidence, plan, data, trace)
     if not verified and not any(launches.values()):

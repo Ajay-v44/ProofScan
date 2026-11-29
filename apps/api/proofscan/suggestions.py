@@ -1,59 +1,75 @@
-import asyncio
 import re
-from datetime import timedelta
+from decimal import Decimal
 from typing import Annotated
 
-import httpx
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse
-from pydantic import StringConstraints
-from sqlalchemy import func, select
+from fastapi import APIRouter
+from pydantic import Field, StringConstraints
 
-from .auth import DB, Owner
-from .db import ModelCall, User, now
-from .providers import model_provider
+from .auth import Owner
 from .schemas import Claims, Input
 
 router = APIRouter(tags=["listing assistance"])
-CONTACT = re.compile(
-    r"https?://\S+|www\.\S+|[\w.+-]+@[\w.-]+\.\w+|(?<!\w)\+?\d(?:[ .()\-]*\d){8,14}(?!\w)",
+SEPARATOR = re.compile(r"[\r\n;]+|[.!?](?=\s|$)")
+UNCERTAIN = re.compile(
+    r"\b(?:up to|supports?|can be upgraded|expandable|optional|unknown|unsure|uncertain|approximately|"
+    r"estimated?|about|around|maybe|or|not|no|neither|versus|vs|either|between|compatible|sold separately|"
+    r"removable|external|sd card|user requested|example|looking for|needed?|wanted?|recommended?)\b|[?]|"
+    r"\d\s*(?:gb|gib|tb|%)?\s*[/+–-]\s*\d",
     re.IGNORECASE,
 )
+MEMORY = r"\b(?:installed (?:ram|memory)|ram|memory(?! card))\b"
+STORAGE = r"\b(?:internal storage|storage|hard drive|drive|ssd|hdd|nvme)\b"
+BATTERY = r"\b(?:minimum )?battery health\b"
+
+
+def claim_patterns(label: str, amount: str) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    return (
+        re.compile(rf"{label}\s*(?:is\s+|[:=]\s*)?{amount}", re.IGNORECASE),
+        re.compile(rf"{amount}\s+(?:of\s+)?{label}", re.IGNORECASE),
+    )
+
+
+CLAIM_RULES = {
+    "memory_gib": (*claim_patterns(MEMORY, r"(?<![\w.])(\d{1,4})\s*(gib|gb)\b"), 1, 1024),
+    "storage_gb": (
+        *claim_patterns(STORAGE, r"(?<![\w.])(\d{1,7}(?:\.\d{1,2})?)\s*(gb|tb)\b"),
+        1,
+        10_000_000,
+    ),
+    "battery_percent": (*claim_patterns(BATTERY, r"(?<![\w.])(\d{1,3})\s*(%|percent\b)"), 0, 100),
+}
 
 
 class Listing(Input):
     listing: Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=2400)]
 
 
-@router.post("/claims/suggest", response_model=Claims)
-async def suggest(data: Listing, user: Owner, db: DB) -> Claims | JSONResponse:
-    provider = model_provider()
-    if provider is None:
-        raise HTTPException(503, "Listing assistance is unavailable. Enter the claims manually.")
+class ClaimSuggestions(Claims):
+    evidence: dict[str, str] = Field(default_factory=dict)
 
-    await db.scalar(select(User.id).where(User.id == user).with_for_update())
-    count = await db.scalar(
-        select(func.count())
-        .select_from(ModelCall)
-        .where(
-            ModelCall.owner_id == user,
-            ModelCall.created_at > now() - timedelta(days=1),
-        )
-    )
-    if (count or 0) >= 10:
-        raise HTTPException(429, "You have reached today's listing assistance limit.")
-    # Persist the quota reservation before contacting the provider so its latency holds no database locks.
-    call = ModelCall(owner_id=user, accepted=False)
-    db.add(call)
-    await db.commit()
-    try:
-        async with asyncio.timeout(15):
-            result = await provider.suggest(CONTACT.sub("[removed]", data.listing))
-    except (TimeoutError, httpx.HTTPError, KeyError, ValueError, TypeError, IndexError, OverflowError):
-        return JSONResponse(
-            {"detail": "Listing assistance is unavailable. Enter the claims manually."}, status_code=503
-        )
-    call.accepted = True
-    call.input_tokens = result.input_tokens
-    call.output_tokens = result.output_tokens
-    return result.claims
+
+def extract_claims(listing: str) -> ClaimSuggestions:
+    values: dict[str, int] = {}
+    evidence: dict[str, str] = {}
+    fragments = SEPARATOR.split(listing)
+    for field, (forward, reverse, minimum, maximum) in CLAIM_RULES.items():
+        matches: dict[int, str] = {}
+        ambiguous = False
+        for fragment in fragments:
+            for pattern in (forward, reverse):
+                for match in pattern.finditer(fragment):
+                    amount = Decimal(match[1]) * (1000 if match[2].casefold() == "tb" else 1)
+                    if UNCERTAIN.search(fragment) or amount % 1 or not minimum <= amount <= maximum:
+                        ambiguous = True
+                    else:
+                        matches[int(amount)] = match[0]
+        if len(matches) == 1 and not ambiguous:
+            value, source = matches.popitem()
+            values[field] = value
+            evidence[field] = source
+    return ClaimSuggestions.model_validate({**values, "evidence": evidence})
+
+
+@router.post("/claims/suggest", response_model=ClaimSuggestions)
+async def suggest(data: Listing, _: Owner) -> ClaimSuggestions:
+    return extract_claims(data.listing)
