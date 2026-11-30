@@ -3,6 +3,12 @@ const test = require("node:test");
 const profiles = require("../eas.json").build;
 const { isWorkspaceUrl, parseOrigin, parsePublicPage } = require("../src/origin.cjs");
 
+test("the Expo app and mobile package use the product release version", () => {
+  const { version } = require("../../../package.json");
+  assert.equal(require("../app.json").expo.version, version);
+  assert.equal(require("../package.json").version, version);
+});
+
 test("release builds require a plain HTTPS workspace origin", () => {
   assert.equal(parseOrigin("https://proofscan.example/"), "https://proofscan.example");
   assert.equal(parseOrigin("http://192.168.1.2:3000", true), "http://192.168.1.2:3000");

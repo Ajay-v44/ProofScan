@@ -2,8 +2,14 @@
 param(
     [Parameter(ParameterSetName='File', Mandatory)][string]$TicketFile,
     [Parameter(ParameterSetName='File', Mandatory)][string]$OutputFile,
-    [Parameter(ParameterSetName='Text', Mandatory)][string]$TicketJson
+    [Parameter(ParameterSetName='Text', Mandatory)][string]$TicketJson,
+    [Parameter(ParameterSetName='Version', Mandatory)][switch]$Version
 )
+
+if ($PSCmdlet.ParameterSetName -eq 'Version') {
+    if ($Version) { Write-Output 'ProofScan Windows Collector v1.0.0' }
+    return
+}
 
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'The ProofScan Windows collector requires Windows.' }

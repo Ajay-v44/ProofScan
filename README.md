@@ -225,6 +225,8 @@ This collector can run on the device being sold without installing the desktop a
 
 Import the generated JSON on the seller page before the ticket expires. Keep the ticket and scan output private. The workspace serves the script from [`apps/web/public/collect-windows.ps1`](apps/web/public/collect-windows.ps1). Windows host policy applies to the downloaded script.
 
+Run `./collect-windows.ps1 -Version` to check the script’s release version without a scan ticket.
+
 ### Expo mobile app
 
 Install Android Studio and the Android SDK for a local Android development build. Local iOS builds require macOS and Xcode. Start the API and web workspace, and set `EXPO_PUBLIC_PROOFSCAN_ORIGIN` to the workspace origin reachable by the device. The API’s `WEB_ORIGIN` must match the origin users actually open. A physical phone’s `localhost` points to the phone. Use a reachable HTTPS workspace for device checks. [Expo development build setup](https://docs.expo.dev/develop/development-builds/create-a-build/)

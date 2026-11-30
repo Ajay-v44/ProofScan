@@ -13,7 +13,7 @@ export default function About() {
       <Image accessible={false} source={require("../assets/icon.png")} style={aboutStyles.mark} />
       <View style={aboutStyles.identityText}>
         <Text accessibilityRole="header" style={styles.title}>ProofScan</Text>
-        {version && <Text style={styles.text}>App version {version}</Text>}
+        {version && <Text style={styles.text}>App v{version}</Text>}
       </View>
     </View>
     <Panel>

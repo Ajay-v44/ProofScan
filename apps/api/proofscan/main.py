@@ -60,7 +60,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await asyncio.to_thread(flush_telemetry)
 
 
-app = FastAPI(title="ProofScan", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="ProofScan", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     RequestPolicy,
     web_origin=lambda: settings().web_origin.rstrip("/"),

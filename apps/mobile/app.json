@@ -2,7 +2,7 @@
   "expo": {
     "name": "ProofScan",
     "slug": "proofscan",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "scheme": "proofscan",
     "icon": "./assets/icon.png",
     "backgroundColor": "#f3f5f7",

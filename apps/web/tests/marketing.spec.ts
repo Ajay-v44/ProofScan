@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { version } from "../package.json";
 
 test("the public pitch works on phone, tablet and desktop and separates the workspace", async ({ page }) => {
   await page.goto("/home");
+  await expect(page.getByText("Web v" + version, { exact: true })).toBeVisible();
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 844 });
     await expect(page.getByRole("heading", { level: 1, name: /Used tech.*Real evidence/ })).toBeVisible();

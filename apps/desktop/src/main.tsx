@@ -99,11 +99,11 @@ function Collector() {
     </main>
     <footer className="collector-footer">
       <button className="quiet" type="button" onClick={() => about.current?.showModal()}>About ProofScan</button>
-      <span>Collector version {version}</span>
+      <span>Collector v{version}</span>
     </footer>
     <dialog ref={about} aria-labelledby="collector-about-title" className="collector-about">
       <div className="collector-identity"><img className="brand-mark" src={brandImage} width="44" height="44" alt="" />
-        <div><h2 id="collector-about-title">ProofScan Collector</h2><p>Version {version}</p></div>
+        <div><h2 id="collector-about-title">ProofScan Collector</h2><p>v{version}</p></div>
       </div>
       <p>Use a scan ticket from the seller page to read the supported hardware on this device. Export the scan and review it in your ProofScan workspace before sharing.</p>
       <form method="dialog"><button className="quiet">Close</button></form>

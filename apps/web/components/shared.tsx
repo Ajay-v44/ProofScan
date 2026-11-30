@@ -11,7 +11,7 @@ export function Brand({ href = "/" }: { href?: "/" | "/workspace" }) {
 export function ProductFooter() {
   return <footer className="product-footer"><nav aria-label="Product information">
     <Link href="/about">About ProofScan</Link><Link href="/help">Help</Link><Link href="/privacy">Privacy</Link>
-  </nav><span>Web version {version}</span></footer>;
+  </nav><span>Web v{version}</span></footer>;
 }
 
 export function PublicShell({ children, wide = false, isGuest = false }: { children: ReactNode; wide?: boolean; isGuest?: boolean }) {

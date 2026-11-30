@@ -13,7 +13,7 @@ export default function AboutPage() {
     <section className="panel form product-hero">
       <div className="product-version">
         <Image src="/brand/proofscan-mark.webp" width={52} height={52} alt="" unoptimized />
-        <div><h2>ProofScan</h2><p>Web version {version}</p></div>
+        <div><h2>ProofScan</h2><p>Web v{version}</p></div>
       </div>
       <div className="product-copy">
         <section><h3>Purchase checks</h3><p>Compare listing claims with available device readings and exterior photos. Sellers review the evidence before choosing whether to share it.</p></section>

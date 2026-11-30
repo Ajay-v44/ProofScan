@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { version } from "../package.json";
 
 test("workspace search opens an example report and keeps its data separate", async ({ page }) => {
   await page.goto("/workspace");
@@ -168,7 +169,7 @@ test("workspace navigation and product information reflow across screen sizes", 
   await page.getByRole("link", { name: "Verifications" }).click();
   await expect(page.getByRole("heading", { name: "Verifications", exact: true })).toBeVisible();
   await page.getByRole("navigation", { name: "Product information" }).getByRole("link", { name: "About ProofScan" }).click();
-  await expect(page.getByRole("main").getByText(/Web version \d+\.\d+\.\d+/)).toBeVisible();
+  await expect(page.getByRole("main").getByText("Web v" + version, { exact: true })).toBeVisible();
   await page.getByRole("main").getByRole("link", { name: "Get help" }).click();
   await expect(page.getByRole("heading", { name: "Help with ProofScan" })).toBeVisible();
   await page.getByRole("navigation", { name: "Product information" }).getByRole("link", { name: "Privacy", exact: true }).click();

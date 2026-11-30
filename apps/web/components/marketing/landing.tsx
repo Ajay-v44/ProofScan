@@ -97,7 +97,7 @@ export function MarketingLanding() {
       <div className="pitch-width pitch-footer-inner">
         <Brand />
         <nav aria-label="Product information"><Link href="/about">About</Link><Link href="/help">Help</Link><Link href="/privacy">Privacy</Link><Link href="/verify">Check a report</Link></nav>
-        <span>Web version {version}</span>
+        <span>Web v{version}</span>
       </div>
     </footer>
   </div>;
